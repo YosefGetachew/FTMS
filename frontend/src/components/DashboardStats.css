@@ -134,7 +134,7 @@
 
 .dashboard-v2-kpis {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -177,6 +177,7 @@
 .dashboard-v2-kpi.amber::before { background: #e68a00; }
 .dashboard-v2-kpi.rose::before { background: #d94d62; }
 .dashboard-v2-kpi.blue::before { background: #1769e0; }
+.dashboard-v2-kpi.alert::before { background: #d03d45; }
 
 .dashboard-v2-kpi span {
   color: #536883;
@@ -214,6 +215,189 @@
 .dashboard-v2-kpi.amber { color: #b56a00; }
 .dashboard-v2-kpi.rose { color: #c93950; }
 .dashboard-v2-kpi.blue { color: #1769e0; }
+.dashboard-v2-kpi.alert { color: #b4232f; }
+
+.dashboard-v2-overdue-alert {
+  display: grid;
+  grid-template-columns: minmax(250px, 0.7fr) minmax(0, 1.5fr);
+  gap: 20px;
+  align-items: center;
+  margin: 12px 0 0;
+  padding: 16px 18px;
+  border: 1px solid #fecaca;
+  border-left: 4px solid #d03d45;
+  border-radius: 8px;
+  background: #fff8f7;
+}
+
+.dashboard-v2-overdue-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.dashboard-v2-overdue-summary > span {
+  grid-column: 1 / -1;
+  color: #b4232f;
+  font-size: 0.67rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.dashboard-v2-overdue-summary > strong {
+  grid-row: 2 / span 2;
+  color: #5f1f26;
+  font-size: clamp(2rem, 3.4vw, 2.65rem);
+  line-height: 0.9;
+}
+
+.dashboard-v2-overdue-summary h2 {
+  margin: 0;
+  color: #5f1f26;
+  font-size: 0.98rem;
+  line-height: 1.25;
+}
+
+.dashboard-v2-overdue-summary p {
+  margin: 3px 0 0;
+  color: #87545a;
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.dashboard-v2-overdue-summary > small {
+  color: #9a4a53;
+  font-size: 0.69rem;
+}
+
+.dashboard-v2-overdue-summary .dashboard-v2-overdue-open {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+}
+
+.dashboard-v2-overdue-queue {
+  min-width: 0;
+}
+
+.dashboard-v2-overdue-list-header {
+  display: grid;
+  grid-template-columns: minmax(145px, 1.25fr) minmax(105px, 0.8fr) minmax(120px, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+}
+
+.dashboard-v2-overdue-list-header {
+  padding: 0 10px 7px;
+  color: #9a4a53;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.dashboard-v2-overdue-list {
+  display: block;
+  overflow: hidden;
+  border: 1px solid #f3d6d9;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.dashboard-v2-overdue-list button {
+  display: grid;
+  grid-template-columns: minmax(145px, 1.25fr) minmax(105px, 0.8fr) minmax(120px, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid #f6e1e3;
+  padding: 9px 10px;
+  color: #5f1f26;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dashboard-v2-overdue-list button:last-child { border-bottom: 0; }
+
+.dashboard-v2-overdue-list button:hover,
+.dashboard-v2-overdue-list button:focus-visible {
+  background: #fff5f5;
+  outline: 0;
+}
+
+.dashboard-v2-overdue-traveler {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dashboard-v2-overdue-traveler strong,
+.dashboard-v2-overdue-traveler small,
+.dashboard-v2-overdue-date,
+.dashboard-v2-overdue-stage {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-v2-overdue-traveler strong { font-size: 0.75rem; }
+.dashboard-v2-overdue-traveler small { color: #8a555b; font-size: 0.68rem; }
+.dashboard-v2-overdue-date,
+.dashboard-v2-overdue-stage { color: #79565a; font-size: 0.7rem; }
+
+.dashboard-v2-overdue-list b {
+  justify-self: end;
+  border: 1px solid #fecaca;
+  border-radius: 999px;
+  padding: 3px 6px;
+  color: #b4232f;
+  background: #fff1f2;
+  font-size: 0.67rem;
+  white-space: nowrap;
+}
+
+.dashboard-v2-overdue-more {
+  width: 100%;
+  margin-top: 7px;
+  border: 0;
+  padding: 4px 0 0;
+  color: #a4303d;
+  background: transparent;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 750;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dashboard-v2-overdue-more:hover,
+.dashboard-v2-overdue-more:focus-visible {
+  color: #7d1b27;
+  outline: 0;
+}
+
+.dashboard-v2-overdue-open {
+  min-height: 36px;
+  border: 0;
+  border-radius: 7px;
+  padding: 0 12px;
+  color: #fff;
+  background: #b4232f;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 750;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dashboard-v2-overdue-open:hover,
+.dashboard-v2-overdue-open:focus-visible {
+  background: #941e29;
+  outline: 0;
+}
 
 .dashboard-v2-grid {
   display: grid;
@@ -432,9 +616,11 @@
 @media (max-width: 1180px) {
   .dashboard-v2-command,
   .dashboard-v2-grid,
-  .dashboard-v2-actions { grid-template-columns: 1fr; }
+  .dashboard-v2-actions,
+  .dashboard-v2-overdue-alert { grid-template-columns: 1fr; }
 
   .dashboard-v2-command-stats { max-width: 560px; }
+  .dashboard-v2-overdue-open { width: 100%; }
 }
 
 @media (max-width: 900px) {
@@ -475,6 +661,21 @@
   .dashboard-v2-donut-layout { grid-template-columns: 1fr; }
   .dashboard-v2-donut-center { top: 37%; left: 50%; }
   .dashboard-v2-status-list { margin-top: -10px; }
+
+  .dashboard-v2-overdue-list-header { display: none; }
+
+  .dashboard-v2-overdue-list button {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 10px;
+  }
+
+  .dashboard-v2-overdue-date,
+  .dashboard-v2-overdue-stage { grid-column: 1; }
+
+  .dashboard-v2-overdue-list b {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+  }
 }
 
 @media (max-width: 390px) {

@@ -4230,6 +4230,28 @@ app.get('/api/stats', async (req, res) => {
   }
 });
 
+const DASHBOARD_STAGE_MAP = {
+  chief_executive_officer: `r.current_stage='ceo_review'`,
+  ceo: `r.current_stage='ceo_review'`,
+  director_general: `r.current_stage='office_head_review' AND r.traveler_category='affiliate_institution'`,
+  office_head: `(
+    (r.current_stage='office_head_review' AND r.traveler_category<>'affiliate_institution')
+    OR r.current_stage='office_head_final'
+  )`,
+  lead_executive_officer: `r.current_stage='lead_executive_review'`,
+  lead_executive: `r.current_stage='lead_executive_review'`,
+  project_coordinator: `r.current_stage='project_coordinator_review'`,
+  state_minister: `r.current_stage='state_minister_review'`,
+  protocol: `r.current_stage IN ('protocol_clearance','pm_office_submission')`,
+  pm_office: `r.current_stage IN ('pm_office_followup','foreign_affairs_followup')`,
+  minister: `r.current_stage='minister_review'`,
+};
+
+const getDashboardStageFilter = (role) => {
+  if (['admin', 'super_admin'].includes(role)) return '';
+  return DASHBOARD_STAGE_MAP[role] ? `AND ${DASHBOARD_STAGE_MAP[role]}` : null;
+};
+
 app.get('/api/dashboard/pending-by-sector', async (req, res) => {
   try {
     const { role } = req.query;
@@ -4243,28 +4265,7 @@ app.get('/api/dashboard/pending-by-sector', async (req, res) => {
         ON LOWER(TRIM(r.email))=LOWER(TRIM(traveler.email))
     `;
 
-    const stageMap = {
-      chief_executive_officer: `r.current_stage='ceo_review'`,
-      ceo: `r.current_stage='ceo_review'`,
-      director_general: `r.current_stage='office_head_review' AND r.traveler_category='affiliate_institution'`,
-      office_head: `(
-        (r.current_stage='office_head_review' AND r.traveler_category<>'affiliate_institution')
-        OR r.current_stage='office_head_final'
-      )`,
-      lead_executive_officer: `r.current_stage='lead_executive_review'`,
-      lead_executive: `r.current_stage='lead_executive_review'`,
-      project_coordinator: `r.current_stage='project_coordinator_review'`,
-      state_minister: `r.current_stage='state_minister_review'`,
-      protocol: `r.current_stage IN ('protocol_clearance','pm_office_submission')`,
-      pm_office: `r.current_stage IN ('pm_office_followup','foreign_affairs_followup')`,
-      minister: `r.current_stage='minister_review'`,
-    };
-
-    const stageFilter = ['admin', 'super_admin'].includes(role)
-      ? ''
-      : stageMap[role]
-      ? `AND ${stageMap[role]}`
-      : null;
+    const stageFilter = getDashboardStageFilter(role);
 
     if (stageFilter === null) {
       return res.json([]);
@@ -4279,6 +4280,52 @@ app.get('/api/dashboard/pending-by-sector', async (req, res) => {
     `);
 
     res.json(r.rows);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get('/api/dashboard/overdue-requests', async (req, res) => {
+  try {
+    const { role } = req.query;
+    const stageFilter = getDashboardStageFilter(role);
+
+    if (stageFilter === null) {
+      return res.json({ count: 0, requests: [] });
+    }
+
+    const fromAndWhere = `
+      FROM requests r
+      LEFT JOIN users traveler
+        ON LOWER(TRIM(r.email))=LOWER(TRIM(traveler.email))
+      WHERE r.final_status='pending'
+        AND r.start_date IS NOT NULL
+        AND r.start_date::date < CURRENT_DATE
+        AND COALESCE(LOWER(r.status), '') NOT LIKE '%draft%'
+        ${stageFilter}
+    `;
+
+    const [countResult, requestsResult] = await Promise.all([
+      query(`SELECT COUNT(*)::int AS count ${fromAndWhere}`),
+      query(`
+        SELECT
+          r.id,
+          COALESCE(NULLIF(TRIM(r.full_name), ''), 'Unknown traveler') AS full_name,
+          ${SECTOR_EXPR} AS sector,
+          r.country,
+          r.start_date,
+          r.current_stage,
+          (CURRENT_DATE - r.start_date::date)::int AS days_overdue
+        ${fromAndWhere}
+        ORDER BY r.start_date ASC, r.id DESC
+        LIMIT 6
+      `),
+    ]);
+
+    res.json({
+      count: Number(countResult.rows[0]?.count || 0),
+      requests: requestsResult.rows,
+    });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -4308,18 +4355,27 @@ app.get('/api/dashboard/approved-by-sector', async (req, res) => {
     }
 
     const r = await query(`
+      WITH approved_traveler_activity AS (
+        SELECT
+          ${SECTOR_EXPR} AS sector,
+          COALESCE(
+            NULLIF(LOWER(TRIM(r.email)), ''),
+            CONCAT('request-', r.id::text)
+          ) AS traveler_key,
+          COUNT(*)::int AS approved_travel_count
+        FROM requests r
+        LEFT JOIN users traveler
+          ON LOWER(TRIM(r.email))=LOWER(TRIM(traveler.email))
+        WHERE r.final_status='approved'
+        GROUP BY 1, 2
+      )
       SELECT
-        ${SECTOR_EXPR} AS sector,
-        COUNT(*)::int AS approved_travel_count,
-        COUNT(DISTINCT COALESCE(
-          NULLIF(LOWER(TRIM(r.email)), ''),
-          CONCAT('request-', r.id::text)
-        ))::int AS approved_traveler_count
-      FROM requests r
-      LEFT JOIN users traveler
-        ON LOWER(TRIM(r.email))=LOWER(TRIM(traveler.email))
-      WHERE r.final_status='approved'
-      GROUP BY 1
+        sector,
+        SUM(approved_travel_count)::int AS approved_travel_count,
+        COUNT(*)::int AS approved_traveler_count,
+        COUNT(*) FILTER (WHERE approved_travel_count >= 2)::int AS frequent_traveler_count
+      FROM approved_traveler_activity
+      GROUP BY sector
       ORDER BY approved_travel_count DESC, sector ASC
     `);
 

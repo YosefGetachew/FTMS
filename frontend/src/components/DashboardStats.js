@@ -63,6 +63,21 @@ const getScopeLabel = (user) => {
   return "Your travel workspace";
 };
 
+const formatDashboardDate = (value) => {
+  if (!value) return "Travel date unavailable";
+
+  return new Date(value).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+};
+
+const formatStageLabel = (value) =>
+  String(value || "Pending decision")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+
 function SectorBarChart({ rows, dataKey, valueLabel, colors, onSelect }) {
   return (
     <ResponsiveContainer width="100%" height={310}>
@@ -80,7 +95,7 @@ function SectorBarChart({ rows, dataKey, valueLabel, colors, onSelect }) {
           dataKey={dataKey}
           radius={[0, 6, 6, 0]}
           cursor={onSelect ? "pointer" : "default"}
-          onClick={onSelect}
+          onClick={(entry) => onSelect?.(entry?.payload || entry)}
         >
           {rows.map((item, index) => (
             <Cell key={item.sector} fill={colors[index % colors.length]} />
@@ -113,6 +128,7 @@ function DashboardStats({ setActivePage }) {
   const [monthlyRows, setMonthlyRows] = useState([]);
   const [sectorRows, setSectorRows] = useState([]);
   const [approvedSectorRows, setApprovedSectorRows] = useState([]);
+  const [overdueSummary, setOverdueSummary] = useState({ count: 0, requests: [] });
   const [abroadCount, setAbroadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -123,11 +139,19 @@ function DashboardStats({ setActivePage }) {
     setError("");
 
     try {
-      const [statsResponse, sectorResponse, approvedSectorResponse, monthlyResponse, abroadResponse] =
+      const [
+        statsResponse,
+        sectorResponse,
+        approvedSectorResponse,
+        overdueResponse,
+        monthlyResponse,
+        abroadResponse,
+      ] =
         await Promise.all([
           API.get(`/stats?role=${role}`),
           API.get(`/dashboard/pending-by-sector?role=${role}&id=${user?.id || ""}`),
           API.get(`/dashboard/approved-by-sector?role=${role}`),
+          API.get(`/dashboard/overdue-requests?role=${role}`),
           API.get("/reports/monthly-requests").catch(() => ({ data: [] })),
           API.get("/reports/currently-abroad").catch(() => ({ data: { total: 0 } })),
         ]);
@@ -147,9 +171,14 @@ function DashboardStats({ setActivePage }) {
             sector: item.sector || "Unassigned",
             approved_travel_count: Number(item.approved_travel_count || 0),
             approved_traveler_count: Number(item.approved_traveler_count || 0),
+            frequent_traveler_count: Number(item.frequent_traveler_count || 0),
           }))
           .sort((first, second) => second.approved_travel_count - first.approved_travel_count)
       );
+      setOverdueSummary({
+        count: Number(overdueResponse.data?.count || 0),
+        requests: overdueResponse.data?.requests || [],
+      });
       setMonthlyRows(monthlyResponse.data || []);
       setAbroadCount(Number(abroadResponse.data?.total || 0));
       setLastUpdated(new Date());
@@ -198,6 +227,11 @@ function DashboardStats({ setActivePage }) {
     };
   }, [stats]);
 
+  const frequentTravelerSectorRows = useMemo(
+    () => approvedSectorRows.filter((item) => item.frequent_traveler_count > 0),
+    [approvedSectorRows]
+  );
+
   const goToRequests = (filter) => {
     if (!setActivePage) return;
 
@@ -212,40 +246,53 @@ function DashboardStats({ setActivePage }) {
 
   const metricCards = [
     {
-      label: "Total Travel Requests",
+      label: "All Travel Requests",
       value: dashboardData.total,
-      detail: "All registered requests",
+      detail: "Every travel request in the system",
       tone: "teal",
       onClick: () => goToRequests({ scope: "all", label: "All Travel Requests" }),
     },
     {
-      label: "Approved Travel",
+      label: "Approved Requests",
       value: dashboardData.approved,
-      detail: `${dashboardData.approvalRate}% of decided requests`,
+      detail: `${dashboardData.approvalRate}% of decided requests approved`,
       tone: "green",
       onClick: () =>
         goToRequests({ scope: "historical", status: "approved", label: "Approved Travel" }),
     },
     {
-      label: "Pending Decisions",
+      label: "Awaiting a Decision",
       value: dashboardData.pending,
-      detail: "Requests still in workflow",
+      detail: "Travel requests waiting for an approver",
       tone: "amber",
       onClick: () =>
         goToRequests({ scope: "active", status: "pending", label: "Pending Decisions" }),
     },
     {
-      label: "Rejected Requests",
+      label: "Not Decided on Time",
+      value: overdueSummary.count,
+      detail: "Travel start date passed without a decision",
+      tone: "alert",
+      onClick: () =>
+        goToRequests({
+          scope: "active",
+          status: "pending",
+          overdue: true,
+          label: "Overdue Travel Decisions",
+        }),
+    },
+    {
+      label: "Not Approved",
       value: dashboardData.rejected,
-      detail: "Requests not approved",
+      detail: "Travel requests not approved",
       tone: "rose",
       onClick: () =>
         goToRequests({ scope: "historical", status: "rejected", label: "Rejected Requests" }),
     },
     {
-      label: "Staff Currently Abroad",
+      label: "Staff Abroad Today",
       value: abroadCount,
-      detail: "Approved staff within travel dates",
+      detail: "Approved staff within their travel dates",
       tone: "blue",
       onClick: () => setActivePage?.(canOpenReports ? "reports" : "travel-status"),
     },
@@ -280,6 +327,19 @@ function DashboardStats({ setActivePage }) {
   const updatedAt = lastUpdated
     ? lastUpdated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : "Not refreshed";
+
+  const overdueOverview = useMemo(() => {
+    const visibleRequests = overdueSummary.requests || [];
+    const oldestDays = visibleRequests.reduce(
+      (highest, request) => Math.max(highest, Number(request.days_overdue || 0)),
+      0
+    );
+
+    return {
+      oldestDays,
+      remaining: Math.max(overdueSummary.count - visibleRequests.length, 0),
+    };
+  }, [overdueSummary]);
 
   return (
     <main className="dashboard-v2">
@@ -508,27 +568,31 @@ function DashboardStats({ setActivePage }) {
         <article className="dashboard-v2-panel dashboard-v2-sector-panel">
           <div className="dashboard-v2-panel-heading">
             <div>
-              <h2>Approved Travelers by Sector</h2>
-              <p>Unique travelers with at least one approved request.</p>
+              <h2>Frequent Travelers by Sector</h2>
+              <p>Travelers with two or more approved travel requests.</p>
             </div>
-            <span>Unique people</span>
+            <span>2+ approved trips</span>
           </div>
 
           {loading ? (
-            <div className="dashboard-v2-empty">Loading approved travelers...</div>
-          ) : approvedSectorRows.length === 0 ? (
-            <div className="dashboard-v2-empty">No approved travelers are available by sector yet.</div>
+            <div className="dashboard-v2-empty">Loading frequent traveler activity...</div>
+          ) : frequentTravelerSectorRows.length === 0 ? (
+            <div className="dashboard-v2-empty">No frequent traveler activity is available by sector yet.</div>
           ) : (
             <SectorBarChart
-              rows={approvedSectorRows}
-              dataKey="approved_traveler_count"
-              valueLabel="Approved travelers"
+              rows={frequentTravelerSectorRows}
+              dataKey="frequent_traveler_count"
+              valueLabel="Frequent travelers"
               colors={APPROVED_TRAVELER_COLORS}
-              onSelect={() =>
+              onSelect={(sectorRow) =>
                 goToRequests({
                   scope: "historical",
                   status: "approved",
-                  label: "Approved Travel",
+                  frequentTraveler: true,
+                  sector: sectorRow?.sector,
+                  label: sectorRow?.sector
+                    ? `Frequent Travelers: ${sectorRow.sector}`
+                    : "Frequent Travelers",
                 })
               }
             />
@@ -578,6 +642,87 @@ function DashboardStats({ setActivePage }) {
           ))}
         </div>
       </section>
+
+      {!loading && overdueSummary.count > 0 && (
+        <section className="dashboard-v2-overdue-alert" aria-label="Travel decisions not made on time">
+          <div className="dashboard-v2-overdue-summary">
+            <span>Travel date passed without a decision</span>
+            <strong>{overdueSummary.count}</strong>
+            <div>
+              <h2>Travel decisions not made on time</h2>
+              <p>These pending requests need an immediate decision.</p>
+            </div>
+            {overdueOverview.oldestDays > 0 && (
+              <small>Oldest request: {overdueOverview.oldestDays} day{overdueOverview.oldestDays === 1 ? "" : "s"} overdue</small>
+            )}
+            <button
+              type="button"
+              className="dashboard-v2-overdue-open"
+              onClick={() =>
+                goToRequests({
+                  scope: "active",
+                  status: "pending",
+                  overdue: true,
+                  label: "Travel Decisions Not Made on Time",
+                })
+              }
+            >
+              Review overdue travel
+            </button>
+          </div>
+
+          <div className="dashboard-v2-overdue-queue">
+            <div className="dashboard-v2-overdue-list-header" aria-hidden="true">
+              <span>Traveler</span>
+              <span>Planned travel</span>
+              <span>Pending at</span>
+              <span>Delay</span>
+            </div>
+
+            <div className="dashboard-v2-overdue-list">
+              {overdueSummary.requests.map((request) => (
+                <button
+                  type="button"
+                  key={request.id}
+                  onClick={() =>
+                    goToRequests({
+                      scope: "active",
+                      status: "pending",
+                      overdue: true,
+                      label: "Travel Decisions Not Made on Time",
+                    })
+                  }
+                >
+                  <span className="dashboard-v2-overdue-traveler">
+                    <strong>#{request.id} {request.full_name}</strong>
+                    <small>{request.sector || "Unassigned"}</small>
+                  </span>
+                  <span className="dashboard-v2-overdue-date">{formatDashboardDate(request.start_date)}</span>
+                  <span className="dashboard-v2-overdue-stage">{formatStageLabel(request.current_stage)}</span>
+                  <b>{request.days_overdue}d overdue</b>
+                </button>
+              ))}
+            </div>
+
+            {overdueOverview.remaining > 0 && (
+              <button
+                type="button"
+                className="dashboard-v2-overdue-more"
+                onClick={() =>
+                  goToRequests({
+                    scope: "active",
+                    status: "pending",
+                    overdue: true,
+                    label: "Travel Decisions Not Made on Time",
+                  })
+                }
+              >
+                View {overdueOverview.remaining} more overdue request{overdueOverview.remaining === 1 ? "" : "s"}
+              </button>
+            )}
+          </div>
+        </section>
+      )}
     </main>
   );
 }

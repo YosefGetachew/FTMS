@@ -3,6 +3,38 @@ import API from "../services/api";
 import "./RequestTable.css";
 
 const normalizeText = (value) => String(value || "").toLowerCase();
+const getRequestSectorName = (request) =>
+  normalizeText(request?.traveler_category) === "affiliate_institution"
+    ? "Affiliate Institute"
+    : request?.sector || "Unassigned";
+
+const getLocalDateKey = (value) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0"),
+  ].join("-");
+};
+
+const isOverduePendingRequest = (request) => {
+  const startDate = getLocalDateKey(request?.start_date);
+  const today = new Date();
+  const todayKey = [
+    today.getFullYear(),
+    String(today.getMonth() + 1).padStart(2, "0"),
+    String(today.getDate()).padStart(2, "0"),
+  ].join("-");
+
+  return (
+    normalizeText(request?.final_status) === "pending" &&
+    Boolean(startDate) &&
+    startDate < todayKey &&
+    !normalizeText(request?.status).includes("draft")
+  );
+};
 const REMINDER_DECISION_STAGES = [
   "lead_executive_review",
   "project_coordinator_review",
@@ -441,6 +473,25 @@ function RequestTable() {
     });
   }, [requests]);
 
+  const frequentTravelerEmails = useMemo(() => {
+    const approvedTravelCounts = new Map();
+
+    requests.forEach((request) => {
+      if (normalizeText(request.final_status) !== "approved") return;
+
+      const email = normalizeText(request.email);
+      if (!email) return;
+
+      approvedTravelCounts.set(email, (approvedTravelCounts.get(email) || 0) + 1);
+    });
+
+    return new Set(
+      [...approvedTravelCounts.entries()]
+        .filter(([, count]) => count >= 2)
+        .map(([email]) => email)
+    );
+  }, [requests]);
+
   const matchesDashboardFilter = useCallback(
     (request) => {
       if (!dashboardFilter) return true;
@@ -469,6 +520,25 @@ function RequestTable() {
         return false;
       }
 
+      if (dashboardFilter.overdue && !isOverduePendingRequest(request)) {
+        return false;
+      }
+
+      if (
+        dashboardFilter.frequentTraveler &&
+        !frequentTravelerEmails.has(normalizeText(request.email))
+      ) {
+        return false;
+      }
+
+      if (
+        dashboardFilter.sector &&
+        normalizeText(getRequestSectorName(request)) !==
+          normalizeText(dashboardFilter.sector)
+      ) {
+        return false;
+      }
+
       if (dashboardFilter.travelerCategory === "lead_executive_staff") {
         return !["project", "advisor", "affiliate_institution"].includes(
           travelerCategory
@@ -484,7 +554,7 @@ function RequestTable() {
 
       return true;
     },
-    [dashboardFilter]
+    [dashboardFilter, frequentTravelerEmails]
   );
 
   const historicalRequests = useMemo(() => {
@@ -522,6 +592,7 @@ function RequestTable() {
       if (activeFilter === "amended" && finalStatus !== "amended") return false;
       if (activeFilter === "protocol" && !currentStage.includes("protocol")) return false;
       if (activeFilter === "pm_office" && !currentStage.includes("pm_office")) return false;
+      if (activeFilter === "overdue" && !isOverduePendingRequest(request)) return false;
 
       if (!keyword) return true;
 
@@ -1063,6 +1134,9 @@ function RequestTable() {
     <td className="request-stage-cell" data-label="Pending At">
       <span>{formatStage(request.current_stage)}</span>
       <small>{request.status || "Pending decision"}</small>
+      {isOverduePendingRequest(request) && (
+        <b className="request-overdue-flag">Travel date passed</b>
+      )}
     </td>
   );
 
@@ -1471,6 +1545,7 @@ function RequestTable() {
             >
               <option value="all">All active</option>
               <option value="action">Needs my decision</option>
+              <option value="overdue">Past travel date</option>
               <option value="amended">Returned</option>
               <option value="protocol">Protocol</option>
               <option value="pm_office">PM Office</option>
