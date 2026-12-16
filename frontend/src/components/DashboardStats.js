@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -17,6 +17,9 @@ import {
 
 import API from "../services/api";
 import "./DashboardStats.css";
+
+// The world map data is large, so it loads after the rest of the dashboard.
+const TravelDestinationMap = lazy(() => import("./destinationMap/TravelDestinationMap"));
 
 const ROLE_LABELS = {
   admin: "Administrator",
@@ -133,6 +136,7 @@ function DashboardStats({ setActivePage }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [mapRefreshKey, setMapRefreshKey] = useState(0);
 
   const fetchDashboardData = useCallback(async () => {
     setLoading(true);
@@ -352,7 +356,14 @@ function DashboardStats({ setActivePage }) {
 
         <div className="dashboard-v2-header-actions">
           <span className="dashboard-v2-role">{getRoleLabel(role)}</span>
-          <button type="button" onClick={fetchDashboardData} disabled={loading}>
+          <button
+            type="button"
+            onClick={() => {
+              setMapRefreshKey((key) => key + 1);
+              fetchDashboardData();
+            }}
+            disabled={loading}
+          >
             {loading ? "Refreshing..." : "Refresh"}
           </button>
         </div>
@@ -507,6 +518,16 @@ function DashboardStats({ setActivePage }) {
         </article>
 
       </section>
+
+      <Suspense
+        fallback={
+          <article className="dashboard-v2-panel destination-map-panel">
+            <div className="dashboard-v2-empty">Loading destination map...</div>
+          </article>
+        }
+      >
+        <TravelDestinationMap refreshKey={mapRefreshKey} />
+      </Suspense>
 
       <section className="dashboard-v2-sector-grid" aria-label="Travel activity by sector">
         <article className="dashboard-v2-panel dashboard-v2-sector-panel">

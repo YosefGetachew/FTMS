@@ -4882,6 +4882,84 @@ app.get('/api/dashboard/approved-by-sector', async (req, res) => {
   }
 });
 
+/*
+  Destination map: requests grouped by destination text and traveler. The
+  traveler key is a hash, so the app can count distinct travelers without
+  receiving emails.
+  The web app turns the free-text destination into countries. Approvers and admins see
+  ministry-wide travel (same roles as the sector charts); everyone else sees
+  only their own trips.
+*/
+const DESTINATION_MAP_ROLES = new Set([
+  'admin',
+  'super_admin',
+  'chief_executive_officer',
+  'ceo',
+  'director_general',
+  'office_head',
+  'lead_executive_officer',
+  'lead_executive',
+  'project_coordinator',
+  'state_minister',
+  'protocol',
+  'pm_office',
+  'minister',
+]);
+
+app.get('/api/dashboard/travel-destinations', async (req, res) => {
+  try {
+    const user = req.user;
+    const statusFilter = req.query.status === 'all' ? 'all' : 'approved';
+    const ministryWide = DESTINATION_MAP_ROLES.has(user.role);
+
+    const params = [];
+    const where = [
+      `NULLIF(TRIM(r.country), '') IS NOT NULL`,
+      `COALESCE(LOWER(r.status), '') NOT LIKE '%draft%'`,
+    ];
+
+    if (statusFilter === 'approved') {
+      where.push(`r.final_status='approved'`);
+    }
+
+    if (!ministryWide) {
+      params.push(user.email || '');
+      where.push(`LOWER(TRIM(r.email))=LOWER(TRIM($${params.length}))`);
+    }
+
+    const r = await query(
+      `SELECT
+         MIN(TRIM(r.country)) AS destination,
+         MD5(COALESCE(
+           NULLIF(LOWER(TRIM(r.email)), ''),
+           CONCAT('request-', r.id::text)
+         )) AS traveler_key,
+         COUNT(*)::int AS trip_count,
+         COUNT(*) FILTER (WHERE r.final_status='approved')::int AS approved_count,
+         COUNT(*) FILTER (WHERE COALESCE(r.final_status,'pending')='pending')::int AS pending_count,
+         COUNT(*) FILTER (WHERE r.final_status='rejected')::int AS rejected_count,
+         COUNT(*) FILTER (
+           WHERE r.final_status='approved'
+             AND r.start_date::date <= CURRENT_DATE
+             AND COALESCE(r.end_date, r.start_date)::date >= CURRENT_DATE
+         )::int AS abroad_now_count,
+         MAX(r.start_date) AS latest_start_date
+       FROM requests r
+       WHERE ${where.join(' AND ')}
+       GROUP BY LOWER(REGEXP_REPLACE(TRIM(r.country), '\\s+', ' ', 'g')), 2`,
+      params
+    );
+
+    res.json({
+      scope: ministryWide ? 'ministry' : 'own',
+      status: statusFilter,
+      destinations: r.rows,
+    });
+  } catch (e) {
+    sendServerError(res, e);
+  }
+});
+
 /* ── Reports ────────────────────────────────────────────── */
 
 app.get('/api/reports/status-summary', async (_req, res) => {
