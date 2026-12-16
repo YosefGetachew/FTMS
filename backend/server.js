@@ -4284,6 +4284,51 @@ app.get('/api/dashboard/pending-by-sector', async (req, res) => {
   }
 });
 
+app.get('/api/dashboard/approved-by-sector', async (req, res) => {
+  try {
+    const { role } = req.query;
+    const dashboardRoles = new Set([
+      'admin',
+      'super_admin',
+      'chief_executive_officer',
+      'ceo',
+      'director_general',
+      'office_head',
+      'lead_executive_officer',
+      'lead_executive',
+      'project_coordinator',
+      'state_minister',
+      'protocol',
+      'pm_office',
+      'minister',
+    ]);
+
+    if (!dashboardRoles.has(role)) {
+      return res.json([]);
+    }
+
+    const r = await query(`
+      SELECT
+        ${SECTOR_EXPR} AS sector,
+        COUNT(*)::int AS approved_travel_count,
+        COUNT(DISTINCT COALESCE(
+          NULLIF(LOWER(TRIM(r.email)), ''),
+          CONCAT('request-', r.id::text)
+        ))::int AS approved_traveler_count
+      FROM requests r
+      LEFT JOIN users traveler
+        ON LOWER(TRIM(r.email))=LOWER(TRIM(traveler.email))
+      WHERE r.final_status='approved'
+      GROUP BY 1
+      ORDER BY approved_travel_count DESC, sector ASC
+    `);
+
+    res.json(r.rows);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 /* ── Reports ────────────────────────────────────────────── */
 
 app.get('/api/reports/status-summary', async (_req, res) => {

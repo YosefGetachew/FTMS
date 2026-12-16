@@ -221,6 +221,13 @@
   gap: 12px;
 }
 
+.dashboard-v2-sector-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
 .dashboard-v2-panel {
   min-width: 0;
   border: 1px solid #dce6ee;
@@ -326,11 +333,13 @@
 .dashboard-v2-status-list span { font-size: 0.78rem; }
 .dashboard-v2-status-list strong { color: #14213a; font-size: 0.88rem; }
 
-.dashboard-v2-sector-panel,
-.dashboard-v2-mix-panel { min-height: 370px; }
+.dashboard-v2-sector-panel { min-height: 370px; }
+
+.dashboard-v2-mix-panel { margin-top: 12px; }
 
 .dashboard-v2-mix-list {
   display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   margin-top: 18px;
 }
@@ -416,6 +425,10 @@
   font-size: 0.7rem;
 }
 
+@media (max-width: 1380px) {
+  .dashboard-v2-sector-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 1180px) {
   .dashboard-v2-command,
   .dashboard-v2-grid,
@@ -427,6 +440,8 @@
 @media (max-width: 900px) {
   .dashboard-v2-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dashboard-v2-actions > div:last-child { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dashboard-v2-sector-grid { grid-template-columns: 1fr; }
+  .dashboard-v2-mix-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 640px) {
@@ -464,5 +479,6 @@
 
 @media (max-width: 390px) {
   .dashboard-v2-kpis,
-  .dashboard-v2-actions > div:last-child { grid-template-columns: 1fr; }
+  .dashboard-v2-actions > div:last-child,
+  .dashboard-v2-mix-list { grid-template-columns: 1fr; }
 }

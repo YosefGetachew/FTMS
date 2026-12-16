@@ -40,6 +40,8 @@ const STATUS_COLORS = {
 };
 
 const BAR_COLORS = ["#0f766e", "#1769e0", "#e68a00", "#a645c7", "#e34b74"];
+const APPROVED_TRAVEL_COLORS = ["#16834a", "#229d5b", "#38b96e", "#60c982", "#8bd99f"];
+const APPROVED_TRAVELER_COLORS = ["#1d65d8", "#287de8", "#4395f1", "#65aaee", "#8cbee9"];
 
 const getRoleLabel = (role) =>
   ROLE_LABELS[role] ||
@@ -61,6 +63,35 @@ const getScopeLabel = (user) => {
   return "Your travel workspace";
 };
 
+function SectorBarChart({ rows, dataKey, valueLabel, colors, onSelect }) {
+  return (
+    <ResponsiveContainer width="100%" height={310}>
+      <BarChart data={rows} layout="vertical" margin={{ top: 0, right: 26, left: 8, bottom: 0 }}>
+        <CartesianGrid horizontal={false} stroke="#e2e8f0" strokeDasharray="3 3" />
+        <XAxis type="number" allowDecimals={false} hide />
+        <YAxis
+          type="category"
+          dataKey="sector"
+          width={150}
+          tick={{ fontSize: 12, fill: "#36485d" }}
+        />
+        <Tooltip formatter={(value) => [value, valueLabel]} />
+        <Bar
+          dataKey={dataKey}
+          radius={[0, 6, 6, 0]}
+          cursor={onSelect ? "pointer" : "default"}
+          onClick={onSelect}
+        >
+          {rows.map((item, index) => (
+            <Cell key={item.sector} fill={colors[index % colors.length]} />
+          ))}
+          <LabelList dataKey={dataKey} position="right" fill="#1e293b" fontWeight={700} />
+        </Bar>
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
 function DashboardStats({ setActivePage }) {
   const user = useMemo(() => {
     try {
@@ -81,6 +112,7 @@ function DashboardStats({ setActivePage }) {
   });
   const [monthlyRows, setMonthlyRows] = useState([]);
   const [sectorRows, setSectorRows] = useState([]);
+  const [approvedSectorRows, setApprovedSectorRows] = useState([]);
   const [abroadCount, setAbroadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -91,10 +123,11 @@ function DashboardStats({ setActivePage }) {
     setError("");
 
     try {
-      const [statsResponse, sectorResponse, monthlyResponse, abroadResponse] =
+      const [statsResponse, sectorResponse, approvedSectorResponse, monthlyResponse, abroadResponse] =
         await Promise.all([
           API.get(`/stats?role=${role}`),
           API.get(`/dashboard/pending-by-sector?role=${role}&id=${user?.id || ""}`),
+          API.get(`/dashboard/approved-by-sector?role=${role}`),
           API.get("/reports/monthly-requests").catch(() => ({ data: [] })),
           API.get("/reports/currently-abroad").catch(() => ({ data: { total: 0 } })),
         ]);
@@ -107,6 +140,15 @@ function DashboardStats({ setActivePage }) {
             pending_count: Number(item.pending_count || 0),
           }))
           .sort((first, second) => second.pending_count - first.pending_count)
+      );
+      setApprovedSectorRows(
+        (approvedSectorResponse.data || [])
+          .map((item) => ({
+            sector: item.sector || "Unassigned",
+            approved_travel_count: Number(item.approved_travel_count || 0),
+            approved_traveler_count: Number(item.approved_traveler_count || 0),
+          }))
+          .sort((first, second) => second.approved_travel_count - first.approved_travel_count)
       );
       setMonthlyRows(monthlyResponse.data || []);
       setAbroadCount(Number(abroadResponse.data?.total || 0));
@@ -404,6 +446,9 @@ function DashboardStats({ setActivePage }) {
           )}
         </article>
 
+      </section>
+
+      <section className="dashboard-v2-sector-grid" aria-label="Travel activity by sector">
         <article className="dashboard-v2-panel dashboard-v2-sector-panel">
           <div className="dashboard-v2-panel-heading">
             <div>
@@ -420,54 +465,102 @@ function DashboardStats({ setActivePage }) {
           ) : sectorRows.length === 0 ? (
             <div className="dashboard-v2-empty">No pending sector workload right now.</div>
           ) : (
-            <ResponsiveContainer width="100%" height={310}>
-              <BarChart data={sectorRows} layout="vertical" margin={{ top: 0, right: 26, left: 8, bottom: 0 }}>
-                <CartesianGrid horizontal={false} stroke="#e2e8f0" strokeDasharray="3 3" />
-                <XAxis type="number" allowDecimals={false} hide />
-                <YAxis
-                  type="category"
-                  dataKey="sector"
-                  width={150}
-                  tick={{ fontSize: 12, fill: "#36485d" }}
-                />
-                <Tooltip formatter={(value) => [value, "Pending decisions"]} />
-                <Bar dataKey="pending_count" radius={[0, 6, 6, 0]} onClick={() => goToRequests({ scope: "active", status: "pending" })}>
-                  {sectorRows.map((item, index) => (
-                    <Cell key={item.sector} fill={BAR_COLORS[index % BAR_COLORS.length]} />
-                  ))}
-                  <LabelList dataKey="pending_count" position="right" fill="#1e293b" fontWeight={700} />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
+            <SectorBarChart
+              rows={sectorRows}
+              dataKey="pending_count"
+              valueLabel="Pending decisions"
+              colors={BAR_COLORS}
+              onSelect={() => goToRequests({ scope: "active", status: "pending" })}
+            />
           )}
         </article>
 
-        <article className="dashboard-v2-panel dashboard-v2-mix-panel">
+        <article className="dashboard-v2-panel dashboard-v2-sector-panel">
           <div className="dashboard-v2-panel-heading">
             <div>
-              <h2>Traveler Mix</h2>
-              <p>Requests by registered traveler structure.</p>
+              <h2>Approved Travel by Sector</h2>
+              <p>Approved travel requests recorded by sector.</p>
             </div>
+            <span>{dashboardData.approved} approved</span>
           </div>
 
-          <div className="dashboard-v2-mix-list">
-            {dashboardData.travelerTypes.map((item) => {
-              const share = dashboardData.total
-                ? Math.round((item.value / dashboardData.total) * 100)
-                : 0;
+          {loading ? (
+            <div className="dashboard-v2-empty">Loading approved travel...</div>
+          ) : approvedSectorRows.length === 0 ? (
+            <div className="dashboard-v2-empty">No approved travel is available by sector yet.</div>
+          ) : (
+            <SectorBarChart
+              rows={approvedSectorRows}
+              dataKey="approved_travel_count"
+              valueLabel="Approved travel requests"
+              colors={APPROVED_TRAVEL_COLORS}
+              onSelect={() =>
+                goToRequests({
+                  scope: "historical",
+                  status: "approved",
+                  label: "Approved Travel",
+                })
+              }
+            />
+          )}
+        </article>
 
-              return (
-                <div key={item.label}>
-                  <span>{item.label}</span>
-                  <strong>{loading ? "-" : item.value}</strong>
-                  <i><b style={{ width: `${share}%` }} /></i>
-                  <small>{share}% of all requests</small>
-                </div>
-              );
-            })}
+        <article className="dashboard-v2-panel dashboard-v2-sector-panel">
+          <div className="dashboard-v2-panel-heading">
+            <div>
+              <h2>Approved Travelers by Sector</h2>
+              <p>Unique travelers with at least one approved request.</p>
+            </div>
+            <span>Unique people</span>
           </div>
+
+          {loading ? (
+            <div className="dashboard-v2-empty">Loading approved travelers...</div>
+          ) : approvedSectorRows.length === 0 ? (
+            <div className="dashboard-v2-empty">No approved travelers are available by sector yet.</div>
+          ) : (
+            <SectorBarChart
+              rows={approvedSectorRows}
+              dataKey="approved_traveler_count"
+              valueLabel="Approved travelers"
+              colors={APPROVED_TRAVELER_COLORS}
+              onSelect={() =>
+                goToRequests({
+                  scope: "historical",
+                  status: "approved",
+                  label: "Approved Travel",
+                })
+              }
+            />
+          )}
         </article>
       </section>
+
+      <article className="dashboard-v2-panel dashboard-v2-mix-panel">
+        <div className="dashboard-v2-panel-heading">
+          <div>
+            <h2>Traveler Mix</h2>
+            <p>Requests by registered traveler structure.</p>
+          </div>
+        </div>
+
+        <div className="dashboard-v2-mix-list">
+          {dashboardData.travelerTypes.map((item) => {
+            const share = dashboardData.total
+              ? Math.round((item.value / dashboardData.total) * 100)
+              : 0;
+
+            return (
+              <div key={item.label}>
+                <span>{item.label}</span>
+                <strong>{loading ? "-" : item.value}</strong>
+                <i><b style={{ width: `${share}%` }} /></i>
+                <small>{share}% of all requests</small>
+              </div>
+            );
+          })}
+        </div>
+      </article>
 
       <section className="dashboard-v2-actions" aria-label="Common actions">
         <div>
