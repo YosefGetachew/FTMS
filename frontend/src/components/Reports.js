@@ -16,6 +16,7 @@ import {
 } from 'recharts';
 
 import API from '../services/api';
+import DecisionReport from './DecisionReport';
 
 const REPORT_ROLES = ['admin', 'super_admin', 'minister', 'office_head'];
 
@@ -349,6 +350,8 @@ function Reports() {
       </div>
 
       {error && <div className="notice-error">{error}</div>}
+
+      <DecisionReport />
 
       <div className="reports-summary-grid">
         {summaryCards.map((card) => (

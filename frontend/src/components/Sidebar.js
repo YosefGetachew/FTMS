@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import './Sidebar.css';
 import logo from '../assets/ministry-logo.png';
 import API from '../services/api';
+import NavIcon from './NavIcon';
 
 const formatRole = (value) => {
   if (!value) return 'User';
@@ -182,7 +183,7 @@ const roleGuidance = {
   minister: 'Final approval authority',
 };
 
-function Sidebar({ setActivePage }) {
+function Sidebar({ activePage, setActivePage, onNavigate }) {
   const user = JSON.parse(localStorage.getItem('user') || '{}');
 
   const role = user?.role || '';
@@ -197,9 +198,7 @@ function Sidebar({ setActivePage }) {
   const formattedRole = formatRole(role);
   const canViewReports = isAdmin || ['office_head', 'minister'].includes(role);
 
-  const [activeMenu, setActiveMenu] = useState(
-    isAdmin ? 'dashboard' : canViewReports ? 'reports' : isTraveler ? 'submitted-requests' : 'dashboard'
-  );
+  const activeMenu = activePage;
 
   const [pendingUserCount, setPendingUserCount] = useState(0);
   const [submittedRequestCount, setSubmittedRequestCount] = useState(0);
@@ -279,8 +278,8 @@ function Sidebar({ setActivePage }) {
   }, [role, userEmail, userId, isAdmin, isTraveler]);
 
   const goToPage = (page) => {
-    setActiveMenu(page);
     setActivePage(page);
+    onNavigate?.();
   };
 
   const toggleSection = (section) => {
@@ -331,7 +330,6 @@ function Sidebar({ setActivePage }) {
         label: 'Travel Status',
         description: 'Follow approval progress',
         icon: '',
-        iconClass: 'workflow-icon',
         show: !isPmOffice,
       },
       {
@@ -467,11 +465,12 @@ function Sidebar({ setActivePage }) {
         className={`sidebar-menu-btn ${activeMenu === item.id ? 'active' : ''}`}
         onClick={() => goToPage(item.id)}
         aria-label={`${item.label}. ${item.description || ''}`}
+        aria-current={activeMenu === item.id ? 'page' : undefined}
       >
         <span className="sidebar-active-line"></span>
 
-        <span className={`sidebar-menu-icon ${item.iconClass || ''}`}>
-          {item.icon}
+        <span className="sidebar-menu-icon">
+          <NavIcon name={item.id} size={17} />
         </span>
 
         <span className="sidebar-menu-text">
@@ -508,6 +507,7 @@ function Sidebar({ setActivePage }) {
           type="button"
           className="sidebar-section-toggle"
           onClick={() => toggleSection(sectionKey)}
+          aria-expanded={Boolean(openSections[sectionKey])}
         >
           <span className="sidebar-section-title">
             <span>{title}</span>

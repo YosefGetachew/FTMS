@@ -283,9 +283,9 @@ function Login({ setIsLoggedIn, setActiveAuthPage }) {
           {resetToken ? (
             <>
               <div className="form-group">
-                <label>New Password</label>
+                <label htmlFor="login-new-password">New Password</label>
                 <div className="password-field">
-                  <input
+                  <input id="login-new-password"
                     type={showResetPassword ? 'text' : 'password'}
                     name="newPassword"
                     placeholder="Enter new password"
@@ -308,8 +308,9 @@ function Login({ setIsLoggedIn, setActiveAuthPage }) {
               </div>
 
               <div className="form-group">
-                <label>Confirm New Password</label>
+                <label htmlFor="login-confirm-new-password">Confirm New Password</label>
                 <input
+                  id="login-confirm-new-password"
                   type={showResetPassword ? 'text' : 'password'}
                   name="confirmPassword"
                   placeholder="Confirm new password"
@@ -326,8 +327,9 @@ function Login({ setIsLoggedIn, setActiveAuthPage }) {
             </>
           ) : forgotMode ? (
             <div className="form-group">
-              <label>Email Address</label>
+              <label htmlFor="login-email-address">Email Address</label>
               <input
+                id="login-email-address"
                 type="email"
                 name="forgotEmail"
                 placeholder="Enter your registered email"
@@ -343,8 +345,9 @@ function Login({ setIsLoggedIn, setActiveAuthPage }) {
           ) : (
             <>
               <div className="form-group">
-                <label>Email Address</label>
+                <label htmlFor="login-email-address-2">Email Address</label>
                 <input
+                  id="login-email-address-2"
                   type="email"
                   name="email"
                   placeholder="Enter your email"
@@ -355,9 +358,9 @@ function Login({ setIsLoggedIn, setActiveAuthPage }) {
               </div>
 
               <div className="form-group">
-                <label>Password</label>
+                <label htmlFor="login-password">Password</label>
                 <div className="password-field">
-                  <input
+                  <input id="login-password"
                     type={showPassword ? 'text' : 'password'}
                     name="password"
                     placeholder="Enter your password"

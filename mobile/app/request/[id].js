@@ -1,9 +1,9 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, EmptyState } from '../../src/components/ui';
 import { useRequests } from '../../src/context/RequestsContext';
-import { apiOrigin } from '../../src/services/api';
+import API, { apiOrigin, getApiErrorMessage } from '../../src/services/api';
 import { colors } from '../../src/styles/theme';
 import { formatDate, formatStage, getTripDays } from '../../src/utils/format';
 
@@ -20,7 +20,15 @@ export default function RequestDetailScreen() {
     return <EmptyState title="Request not loaded" message="Go back and refresh the request list." />;
   }
 
-  const openPdf = () => Linking.openURL(`${apiOrigin}/api/generate-pdf/${request.id}`);
+  // The PDF needs a login, so ask the API for a short-lived link first.
+  const openPdf = async () => {
+    try {
+      const { data } = await API.post(`/requests/${request.id}/download-link`, { target: 'pdf' });
+      await Linking.openURL(`${apiOrigin}${data.url}`);
+    } catch (error) {
+      Alert.alert('Unable to open PDF', getApiErrorMessage(error, 'Please try again.'));
+    }
+  };
 
   return (
     <ScrollView style={styles.page} contentContainerStyle={styles.content}>

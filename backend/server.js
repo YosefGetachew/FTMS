@@ -13,6 +13,7 @@ const upload = require('./middleware/upload');
 const transporter = require('./config/email');
 const { sendSms } = require('./config/sms');
 const pool = require('./config/db');
+const decisionReport = require('./reports/decisionReport');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -26,14 +27,32 @@ const ALLOWED_ORIGINS = [
   'https://ftms.moa.gov.et',
   'http://ftms.moa.gov.et',
   FRONTEND_URL,
-].filter(Boolean);
+  // Extra browser origins, comma separated, e.g. CORS_ORIGINS=http://10.10.20.118
+  ...String(process.env.CORS_ORIGINS || '').split(','),
+]
+  .map((origin) => origin.trim().replace(/\/$/, ''))
+  .filter(Boolean);
 
 /* ── Middleware ─────────────────────────────────────────── */
 
-app.use(cors({ origin: (_o, cb) => cb(null, true), credentials: true }));
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      // Requests with no Origin (mobile app, curl, same-origin) are allowed;
+      // browsers are limited to the known FTMS front ends.
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+      // Local development on any port (localhost, 127.0.0.1).
+      if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return cb(null, true);
+      console.warn(`CORS: blocked browser origin ${origin}. Add it to CORS_ORIGINS in backend/.env if it is an FTMS front end.`);
+      return cb(null, false);
+    },
+  })
+);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// Uploaded passports and letters are no longer served publicly.
+// They are downloaded through GET /api/requests/:id/files/:field,
+// which checks that the caller may see the request.
 
 /* ── Constants ──────────────────────────────────────────── */
 
@@ -156,7 +175,73 @@ const normalizeEmail = (e) => String(e || '').trim().toLowerCase();
 const hashResetToken = (token) =>
   crypto.createHash('sha256').update(String(token || '')).digest('hex');
 
-const authenticateUser = (req, res, next) => {
+const JWT_SECRET = process.env.JWT_SECRET;
+
+if (!JWT_SECRET || JWT_SECRET === 'ftms_secret_key') {
+  console.error(
+    'JWT_SECRET is missing or uses the old default. Set a long random JWT_SECRET in backend/.env before starting FTMS.'
+  );
+  process.exit(1);
+}
+
+if (JWT_SECRET.length < 32) {
+  console.warn('WARNING: JWT_SECRET is shorter than 32 characters. Use a longer random value.');
+}
+
+const ADMIN_ROLES = ['admin', 'super_admin'];
+const isAdminRole = (role) => ADMIN_ROLES.includes(role);
+
+const loadSessionUser = async (id) => {
+  const r = await pool.query(
+    `SELECT id, full_name, email, role, sector, department,
+            organization_type, organization_name, account_status, is_active
+       FROM users
+      WHERE id=$1`,
+    [id]
+  );
+  const user = r.rows[0];
+
+  if (!user) return null;
+  if (user.is_active === false) return null;
+  if ((user.account_status || 'active') !== 'active') return null;
+
+  return user;
+};
+
+/*
+  Identity always comes from the verified token, never from the client.
+  Older clients still send role / actorEmail / actorId in the body or query
+  string; those values are overwritten with the logged-in user's own values so
+  the existing workflow code keeps working but can no longer be spoofed.
+*/
+const IDENTITY_EXEMPT_PATHS = [
+  /^\/api\/users(\/|$)/,
+  /^\/api\/state-ministers(\/|$)/,
+  /^\/api\/moa-/,
+  /^\/api\/affiliate-institutions(\/|$)/,
+];
+
+const pinIdentity = (req, _res, next) => {
+  const user = req.user;
+
+  if (!user) return next && next();
+
+  const fullPath = `${req.baseUrl || ''}${req.path || ''}`;
+  const pinRole = !IDENTITY_EXEMPT_PATHS.some((re) => re.test(fullPath));
+
+  for (const source of [req.body, req.query]) {
+    if (!source || typeof source !== 'object') continue;
+
+    source.actorEmail = user.email;
+    source.actorId = user.id;
+
+    if (pinRole) source.role = user.role;
+  }
+
+  return next && next();
+};
+
+const authenticateUser = async (req, res, next) => {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
 
@@ -164,24 +249,142 @@ const authenticateUser = (req, res, next) => {
     return res.status(401).json({ error: 'Authentication required.' });
   }
 
+  let payload;
+
   try {
-    req.user = jwt.verify(token, process.env.JWT_SECRET || 'ftms_secret_key');
-    next();
+    payload = jwt.verify(token, JWT_SECRET);
   } catch (_error) {
     return res.status(401).json({ error: 'Invalid or expired session.' });
+  }
+
+  if (payload?.purpose) {
+    // Download links are not session tokens.
+    return res.status(401).json({ error: 'Invalid or expired session.' });
+  }
+
+  try {
+    const user = await loadSessionUser(payload.id);
+
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid or expired session.' });
+    }
+
+    req.user = user;
+    return pinIdentity(req, res, next);
+  } catch (error) {
+    console.error('AUTH ERROR:', error);
+    return res.status(500).json({ error: 'Authentication failed.' });
   }
 };
 
 const requireAdmin = (req, res, next) => {
-  const role = req.user?.role;
-
-  if (role !== 'admin' && role !== 'super_admin') {
+  if (!isAdminRole(req.user?.role)) {
     return res.status(403).json({
-      error: 'Only administrators can review pending user accounts.',
+      error: 'Only administrators can perform this action.',
     });
   }
 
   next();
+};
+
+/* Download links: short-lived tokens so browsers can open files in a new tab. */
+
+const DOWNLOAD_TARGETS = {
+  passport: 'passport_file',
+  invitation: 'invitation_letter',
+  tor: 'tor_file',
+  pdf: null,
+  'pdf-summary': null,
+};
+
+const downloadPathFor = (requestId, target) => {
+  if (target === 'pdf') return `/api/generate-pdf/${requestId}`;
+  if (target === 'pdf-summary') return `/api/generate-pdf-summary/${requestId}`;
+  return `/api/requests/${requestId}/files/${target}`;
+};
+
+const parseDownloadPath = (fullPath) => {
+  let m = fullPath.match(/^\/api\/generate-pdf\/(\d+)$/);
+  if (m) return { requestId: Number(m[1]), target: 'pdf' };
+
+  m = fullPath.match(/^\/api\/generate-pdf-summary\/(\d+)$/);
+  if (m) return { requestId: Number(m[1]), target: 'pdf-summary' };
+
+  m = fullPath.match(/^\/api\/requests\/(\d+)\/files\/(passport|invitation|tor)$/);
+  if (m) return { requestId: Number(m[1]), target: m[2] };
+
+  return null;
+};
+
+const authenticateDownload = async (req, res, next) => {
+  const target = parseDownloadPath(`${req.baseUrl || ''}${req.path || ''}`);
+  let payload;
+
+  try {
+    payload = jwt.verify(String(req.query.dl || ''), JWT_SECRET);
+  } catch (_error) {
+    return res.status(401).json({ error: 'This download link has expired. Please try again.' });
+  }
+
+  if (
+    !target ||
+    payload?.purpose !== 'download' ||
+    Number(payload.rid) !== target.requestId ||
+    payload.target !== target.target
+  ) {
+    return res.status(401).json({ error: 'Invalid download link.' });
+  }
+
+  try {
+    const user = await loadSessionUser(payload.uid);
+
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid download link.' });
+    }
+
+    req.user = user;
+    return next();
+  } catch (error) {
+    console.error('DOWNLOAD AUTH ERROR:', error);
+    return res.status(500).json({ error: 'Authentication failed.' });
+  }
+};
+
+/* Routes that work without logging in. Everything else under /api needs a session. */
+const PUBLIC_API_ROUTES = [
+  ['GET', '/api/health'],
+  ['POST', '/api/login'],
+  ['POST', '/api/register'],
+  ['POST', '/api/password-reset-request'],
+  ['GET', '/api/password-reset/validate'],
+  ['POST', '/api/password-reset/confirm'],
+  // Reference data used by the registration form.
+  ['GET', '/api/moa-sectors'],
+  ['GET', '/api/affiliate-institutions'],
+  ['GET', '/api/moa-executive-offices'],
+  ['GET', '/api/moa-projects'],
+];
+
+app.use('/api', (req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
+
+  const fullPath = `${req.baseUrl}${req.path}`.replace(/\/+$/, '');
+
+  if (PUBLIC_API_ROUTES.some(([m, p]) => m === req.method && p === fullPath)) {
+    return next();
+  }
+
+  if (req.method === 'GET' && req.query.dl && parseDownloadPath(fullPath)) {
+    return authenticateDownload(req, res, next);
+  }
+
+  return authenticateUser(req, res, next);
+});
+
+/* Log the real error; never send database details to the client. */
+const sendServerError = (res, error) => {
+  console.error('API ERROR:', error);
+  return res.status(500).json({ error: 'Something went wrong. Please try again.' });
 };
 
 const normalizePhone = (phone) => {
@@ -1485,11 +1688,18 @@ const accountEmail = (user, activated) =>
         ADD COLUMN IF NOT EXISTS current_stage VARCHAR(80) DEFAULT 'expert_preparation',
         ADD COLUMN IF NOT EXISTS final_status VARCHAR(50) DEFAULT 'pending',
         ADD COLUMN IF NOT EXISTS decision_comment TEXT,
+        ADD COLUMN IF NOT EXISTS decision_reason VARCHAR(120),
         ADD COLUMN IF NOT EXISTS last_decision_by INTEGER,
         ADD COLUMN IF NOT EXISTS last_decision_at TIMESTAMP,
         ADD COLUMN IF NOT EXISTS foreign_affairs_status VARCHAR(50) DEFAULT 'pending',
         ADD COLUMN IF NOT EXISTS foreign_affairs_comment TEXT,
-        ADD COLUMN IF NOT EXISTS foreign_affairs_updated_at TIMESTAMP
+        ADD COLUMN IF NOT EXISTS foreign_affairs_updated_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS travel_lifecycle_status VARCHAR(30),
+        ADD COLUMN IF NOT EXISTS actual_departure_date DATE,
+        ADD COLUMN IF NOT EXISTS actual_return_date DATE,
+        ADD COLUMN IF NOT EXISTS due_soon_reminded_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS overdue_reminded_at TIMESTAMP,
+        ADD COLUMN IF NOT EXISTS deadline_escalated_at TIMESTAMP
     `);
 
     await query(`
@@ -1518,6 +1728,29 @@ const accountEmail = (user, activated) =>
 
     await query(`
       UPDATE requests
+      SET travel_lifecycle_status = CASE
+        WHEN final_status <> 'approved' THEN NULL
+        WHEN end_date IS NOT NULL AND end_date::date < CURRENT_DATE THEN 'returned'
+        WHEN start_date IS NOT NULL
+          AND end_date IS NOT NULL
+          AND CURRENT_DATE BETWEEN start_date::date AND end_date::date THEN 'traveling'
+        ELSE 'approved'
+      END
+      WHERE travel_lifecycle_status IS NULL
+    `);
+
+    await query(`
+      CREATE INDEX IF NOT EXISTS idx_requests_lifecycle_status
+      ON requests(travel_lifecycle_status)
+    `);
+
+    await query(`
+      CREATE INDEX IF NOT EXISTS idx_requests_pending_start_date
+      ON requests(final_status, start_date)
+    `);
+
+    await query(`
+      UPDATE requests
       SET current_stage='lead_executive_review',
           status='Submitted to Lead Executive Officer'
       WHERE current_stage='director_review'
@@ -1531,6 +1764,7 @@ const accountEmail = (user, activated) =>
       WHERE workflow_type='office_head_structure'
         AND current_stage='office_head_review'
         AND final_status='pending'
+        AND COALESCE(traveler_category,'') <> 'affiliate_institution'
     `);
 
     await query(`
@@ -1760,10 +1994,14 @@ const accountEmail = (user, activated) =>
       return;
     }
 
-    const hashed = await bcrypt.hash(
-      process.env.SUPER_ADMIN_PASSWORD || 'ChangeMe@123457',
-      10
-    );
+    if (!process.env.SUPER_ADMIN_PASSWORD) {
+      console.warn(
+        'No super admin exists and SUPER_ADMIN_PASSWORD is not set. Set it in backend/.env to create the first super admin.'
+      );
+      return;
+    }
+
+    const hashed = await bcrypt.hash(process.env.SUPER_ADMIN_PASSWORD, 10);
 
     await query(
       `INSERT INTO users(full_name,email,password,role,account_status,is_active)
@@ -1778,6 +2016,42 @@ const accountEmail = (user, activated) =>
 })();
 
 /* ── Basic Routes ───────────────────────────────────────── */
+
+/* Only a super admin may create, change, or remove admins and super admins. */
+const guardPrivilegedRoleChange = async (req, res, next) => {
+  try {
+    if (req.user?.role === 'super_admin') return next();
+
+    const requestedRole = req.body?.role;
+
+    if (ADMIN_ROLES.includes(requestedRole)) {
+      return res.status(403).json({ error: 'Only a super admin can grant admin roles.' });
+    }
+
+    if (req.params.id) {
+      const target = (
+        await query(`SELECT role FROM users WHERE id=$1`, [req.params.id])
+      ).rows[0];
+
+      if (target && ADMIN_ROLES.includes(target.role)) {
+        return res.status(403).json({ error: 'Only a super admin can change administrator accounts.' });
+      }
+    }
+
+    next();
+  } catch (error) {
+    console.error('ROLE GUARD ERROR:', error);
+    res.status(500).json({ error: 'Unable to check permissions.' });
+  }
+};
+
+const requireSelf = (req, res, next) => {
+  if (String(req.user?.id) !== String(req.params.id)) {
+    return res.status(403).json({ error: 'You can only change your own password.' });
+  }
+
+  next();
+};
 
 app.get('/', (_r, res) =>
   res.json({ message: 'FTMS Backend Running', status: 'OK' })
@@ -1842,7 +2116,7 @@ app.post('/api/register', async (req, res) => {
         is_active
       )
       VALUES($1,$2,$3,'traveler',$4,$5,$6,$7,$8,$9,'pending',false)
-      RETURNING *`,
+      RETURNING id, full_name, email, role, phone, position, organization_type, organization_name, sector, department, account_status, is_active`,
       [
         fullName,
         ne,
@@ -1861,9 +2135,37 @@ app.post('/api/register', async (req, res) => {
       user: r.rows[0],
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
+
+/*
+  Simple in-memory limits, keyed by email so users behind the same proxy
+  are not locked out together. Resets when the backend restarts.
+*/
+const attemptBuckets = new Map();
+
+const tooManyAttempts = (key, limit, windowMs) => {
+  const now = Date.now();
+  const bucket = attemptBuckets.get(key);
+
+  if (!bucket || bucket.resetAt <= now) {
+    attemptBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return false;
+  }
+
+  bucket.count += 1;
+  return bucket.count > limit;
+};
+
+const clearAttempts = (key) => attemptBuckets.delete(key);
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, bucket] of attemptBuckets) {
+    if (bucket.resetAt <= now) attemptBuckets.delete(key);
+  }
+}, 10 * 60 * 1000).unref();
 
 app.post('/api/password-reset-request', async (req, res) => {
   try {
@@ -1875,6 +2177,10 @@ app.post('/api/password-reset-request', async (req, res) => {
 
     const genericMessage =
       'If an active FTMS account exists for this email, a password reset link has been sent.';
+
+    if (tooManyAttempts(`reset:${email}`, 3, 60 * 60 * 1000)) {
+      return res.json({ message: genericMessage });
+    }
 
     const account = (
       await query(
@@ -1910,7 +2216,7 @@ app.post('/api/password-reset-request', async (req, res) => {
       [account.id, tokenHash, expiresAt]
     );
 
-    const resetBaseUrl = req.get('origin') || FRONTEND_URL;
+    const resetBaseUrl = FRONTEND_URL;
     const resetUrl = `${resetBaseUrl.replace(/\/$/, '')}/?resetToken=${resetToken}`;
 
     await sendEmailSafe(
@@ -1939,7 +2245,7 @@ app.post('/api/password-reset-request', async (req, res) => {
 
     res.json({ message: genericMessage });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -1975,7 +2281,7 @@ app.get('/api/password-reset/validate', async (req, res) => {
 
     res.json({ email: record.email });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -2040,7 +2346,7 @@ app.post('/api/password-reset/confirm', async (req, res) => {
     if (client) {
       await client.query('ROLLBACK').catch(() => {});
     }
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   } finally {
     if (client) {
       client.release();
@@ -2056,22 +2362,30 @@ app.post('/api/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
+    const loginKey = `login:${normalizeEmail(email)}`;
+
+    if (tooManyAttempts(loginKey, 10, 15 * 60 * 1000)) {
+      return res.status(429).json({
+        error: 'Too many login attempts. Please wait 15 minutes and try again.',
+      });
+    }
+
     const r = await query(
       `SELECT * FROM users WHERE LOWER(TRIM(email))=$1`,
       [normalizeEmail(email)]
     );
 
-    if (!r.rows.length) {
-      return res.status(400).json({ error: 'User not found.' });
-    }
-
     const user = r.rows[0];
-
-    const passwordOk = await bcrypt.compare(password, user.password);
+    const passwordOk = user
+      ? await bcrypt.compare(password, user.password)
+      : false;
 
     if (!passwordOk) {
-      return res.status(400).json({ error: 'Invalid credentials.' });
+      // Same message for unknown email and wrong password.
+      return res.status(400).json({ error: 'Invalid email or password.' });
     }
+
+    clearAttempts(loginKey);
 
     const status = user.account_status || 'active';
 
@@ -2093,7 +2407,7 @@ app.post('/api/login', async (req, res) => {
 
     const token = jwt.sign(
       { id: user.id, email: user.email, role: user.role },
-      process.env.JWT_SECRET || 'ftms_secret_key',
+      JWT_SECRET,
       { expiresIn: '8h' }
     );
 
@@ -2116,11 +2430,14 @@ app.post('/api/login', async (req, res) => {
 
 /* ── Requests: Create ───────────────────────────────────── */
 
-const uploadFields = upload.fields([
-  { name: 'passportFile', maxCount: 1 },
-  { name: 'invitationLetter', maxCount: 1 },
-  { name: 'torFile', maxCount: 1 },
-]);
+const uploadFields = [
+  upload.fields([
+    { name: 'passportFile', maxCount: 1 },
+    { name: 'invitationLetter', maxCount: 1 },
+    { name: 'torFile', maxCount: 1 },
+  ]),
+  pinIdentity,
+];
 
 const findOverlappingTravelerRequest = async ({
   email,
@@ -2281,7 +2598,7 @@ app.post('/api/requests', uploadFields, async (req, res) => {
 
     res.status(201).json(r.rows[0]);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -2507,9 +2824,148 @@ const EMAIL_SCOPED_REQUEST_ROLES = [
   'minister',
 ];
 
+/*
+  A user may see a request when it appears in their own request list
+  (the same ROLE_QUERIES the dashboard uses), or when they are an admin.
+*/
+const canViewRequest = async (user, requestId) => {
+  if (!user) return false;
+  if (isAdminRole(user.role)) return true;
+
+  const sql = ROLE_QUERIES[user.role];
+  if (!sql) return false;
+
+  const params = EMAIL_SCOPED_REQUEST_ROLES.includes(user.role) ? [user.email] : [];
+  const r = await query(
+    `SELECT 1 FROM (${sql}) scoped WHERE scoped.id = $${params.length + 1}::int LIMIT 1`,
+    [...params, Number(requestId)]
+  );
+
+  return r.rows.length > 0;
+};
+
+const requireRequestAccess = async (req, res, next) => {
+  try {
+    if (!/^\d+$/.test(String(req.params.id || ''))) {
+      return res.status(400).json({ error: 'Invalid request id.' });
+    }
+
+    if (!(await canViewRequest(req.user, req.params.id))) {
+      return res.status(404).json({ error: 'Request not found.' });
+    }
+
+    next();
+  } catch (error) {
+    console.error('REQUEST ACCESS ERROR:', error);
+    res.status(500).json({ error: 'Unable to check access to this request.' });
+  }
+};
+
+/* Owners may edit their own request while it is with them; admins always. */
+const requireRequestOwnerOrAdmin = async (req, res, next) => {
+  try {
+    if (isAdminRole(req.user?.role)) return next();
+
+    const r = await query(`SELECT email, current_stage FROM requests WHERE id=$1`, [req.params.id]);
+    const request = r.rows[0];
+
+    if (!request || !sameText(request.email, req.user.email)) {
+      return res.status(404).json({ error: 'Request not found.' });
+    }
+
+    if (request.current_stage !== STAGES.EXPERT_PREPARATION) {
+      return res.status(400).json({
+        error: 'This request is already in review and can no longer be edited.',
+      });
+    }
+
+    // Non-admins cannot move a request onto someone else's email.
+    if (req.body && 'email' in req.body) req.body.email = req.user.email;
+
+    next();
+  } catch (error) {
+    console.error('REQUEST OWNER CHECK ERROR:', error);
+    res.status(500).json({ error: 'Unable to check access to this request.' });
+  }
+};
+
+/* Short-lived link so a browser tab can open a protected file or PDF. */
+app.post('/api/requests/:id/download-link', requireRequestAccess, async (req, res) => {
+  const target = String(req.body?.target || '');
+
+  if (!Object.prototype.hasOwnProperty.call(DOWNLOAD_TARGETS, target)) {
+    return res.status(400).json({ error: 'Unknown file.' });
+  }
+
+  const requestId = Number(req.params.id);
+  const token = jwt.sign(
+    { purpose: 'download', uid: req.user.id, rid: requestId, target },
+    JWT_SECRET,
+    { expiresIn: '2m' }
+  );
+
+  res.json({ url: `${downloadPathFor(requestId, target)}?dl=${encodeURIComponent(token)}` });
+});
+
+/* Uploaded passport, invitation letter or ToR for a request. */
+app.get('/api/requests/:id/files/:field', requireRequestAccess, async (req, res) => {
+  try {
+    const column = DOWNLOAD_TARGETS[req.params.field];
+
+    if (!column) {
+      return res.status(404).json({ error: 'File not found.' });
+    }
+
+    const row = (
+      await query(`SELECT ${column} AS file FROM requests WHERE id=$1`, [req.params.id])
+    ).rows[0];
+    const fileName = row?.file ? path.basename(String(row.file)) : '';
+
+    if (!fileName) {
+      return res.status(404).json({ error: 'File not found.' });
+    }
+
+    const uploadsDir = path.join(__dirname, 'uploads');
+    let filePath = path.join(uploadsDir, fileName);
+
+    if (!fs.existsSync(filePath)) {
+      filePath = path.join(uploadsDir, 'archive', fileName);
+    }
+
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ error: 'File not found.' });
+    }
+
+    const ext = path.extname(fileName).toLowerCase();
+    const inlineTypes = {
+      '.pdf': 'application/pdf',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+    };
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+
+    if (inlineTypes[ext]) {
+      res.type(inlineTypes[ext]);
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+      return res.sendFile(filePath);
+    }
+
+    return res.download(filePath, fileName);
+  } catch (e) {
+    console.error('FILE DOWNLOAD ERROR:', e);
+    res.status(500).json({ error: 'Unable to open this file.' });
+  }
+});
+
+
+
 app.get('/api/requests', async (req, res) => {
   try {
-    const { role, email } = req.query;
+    const { role } = req.query;
+    const email = req.user.email;
     const sql = ROLE_QUERIES[role];
 
     if (!sql) {
@@ -2521,7 +2977,7 @@ app.get('/api/requests', async (req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -2615,13 +3071,13 @@ app.post('/api/requests/:id/send-reminder', async (req, res) => {
       },
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
 /* ── Requests: Update ───────────────────────────────────── */
 
-app.put('/api/requests/:id', uploadFields, async (req, res) => {
+app.put('/api/requests/:id', uploadFields, requireRequestOwnerOrAdmin, async (req, res) => {
   try {
     const existingRequest = (
       await query(`SELECT * FROM requests WHERE id=$1`, [req.params.id])
@@ -2723,7 +3179,7 @@ app.put('/api/requests/:id', uploadFields, async (req, res) => {
 
     res.json({ message: 'Request updated.', request: r.rows[0] });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 /* ── Requests: Workflow Decision ────────────────────────── */
@@ -2736,6 +3192,7 @@ app.put('/api/requests/:id/status', async (req, res) => {
       status,
       role,
       comment,
+      decisionReason,
       actorEmail,
       actorId,
       foreignAffairsComment,
@@ -2743,6 +3200,20 @@ app.put('/api/requests/:id/status', async (req, res) => {
     } = req.body;
 
     const act = String(action || status || '').trim();
+    const cleanDecisionReason = String(decisionReason || '').trim();
+    const cleanComment = String(comment || '').trim();
+    const decisionNote = [cleanDecisionReason, cleanComment]
+      .filter(Boolean)
+      .join(cleanDecisionReason && cleanComment ? ': ' : '');
+
+    if (
+      ['reject', 'amend', 'pm_office_rejected', 'foreign_affairs_rejected'].includes(act) &&
+      !decisionNote
+    ) {
+      return res.status(400).json({
+        error: 'Select a decision reason or provide a comment before continuing.',
+      });
+    }
 
     const existing = (
       await query(`SELECT * FROM requests WHERE id=$1`, [id])
@@ -2959,7 +3430,7 @@ app.put('/api/requests/:id/status', async (req, res) => {
         nextStage = STAGES.EXPERT_PREPARATION;
         finalStatus = STATUS.AMENDED;
         displayStatus = 'Returned for Correction';
-        amendComment = comment || 'Please correct and resubmit.';
+        amendComment = decisionNote || 'Please correct and resubmit.';
         amendedBy = role;
       } else if (
         [STAGES.OFFICE_HEAD_FINAL, STAGES.MINISTER_REVIEW].includes(cur)
@@ -3017,7 +3488,7 @@ app.put('/api/requests/:id/status', async (req, res) => {
       nextStage = STAGES.EXPERT_PREPARATION;
       finalStatus = STATUS.AMENDED;
       displayStatus = 'Amendment Requested';
-      amendComment = comment || 'Please amend.';
+      amendComment = decisionNote || 'Please amend.';
       amendedBy = role;
     }
 
@@ -3056,7 +3527,7 @@ app.put('/api/requests/:id/status', async (req, res) => {
       finalStatus = STATUS.PENDING;
       displayStatus = 'Submitted to PM Office';
       faStatus = 'submitted';
-      faComment = comment || faComment;
+      faComment = decisionNote || faComment;
       faUpdated = new Date();
     }
 
@@ -3089,7 +3560,7 @@ app.put('/api/requests/:id/status', async (req, res) => {
 
       faStatus = approved ? 'approved' : 'rejected';
       faUpdated = new Date();
-      faComment = foreignAffairsComment || comment || faComment;
+      faComment = foreignAffairsComment || decisionNote || faComment;
     }
 
     else {
@@ -3129,14 +3600,17 @@ app.put('/api/requests/:id/status', async (req, res) => {
         foreign_affairs_status=$8,
         foreign_affairs_comment=COALESCE($9,foreign_affairs_comment),
         foreign_affairs_updated_at=COALESCE($10,foreign_affairs_updated_at),
-        pm_approval_required=COALESCE($11,pm_approval_required)
-       WHERE id=$12
+        pm_approval_required=COALESCE($11,pm_approval_required),
+        decision_reason=COALESCE($12,decision_reason)
+       WHERE id=$13
+         AND current_stage IS NOT DISTINCT FROM $14
+         AND final_status IS NOT DISTINCT FROM $15
        RETURNING *`,
       [
         displayStatus,
         nextStage,
         finalStatus,
-        comment || null,
+        decisionNote || null,
         amendComment,
         amendedBy,
         actorId || null,
@@ -3144,9 +3618,19 @@ app.put('/api/requests/:id/status', async (req, res) => {
         faComment,
         faUpdated,
         typeof pmRequired === 'boolean' ? pmRequired : null,
+        cleanDecisionReason || null,
         id,
+        existing.current_stage,
+        existing.final_status,
       ]
     );
+
+    if (!updated.rows.length) {
+      // Someone else acted on this request between our read and this update.
+      return res.status(409).json({
+        error: 'This request was just updated by someone else. Refresh and try again.',
+      });
+    }
 
     const req2 = updated.rows[0];
 
@@ -3155,7 +3639,7 @@ app.put('/api/requests/:id/status', async (req, res) => {
       action: act,
       actorRole: role,
       actorEmail,
-      comment,
+      comment: decisionNote,
       oldStage: existing.current_stage,
       newStage: nextStage,
       oldStatus: existing.final_status,
@@ -3224,7 +3708,7 @@ app.put('/api/requests/:id/status', async (req, res) => {
     });
   } catch (e) {
     console.error('STATUS UPDATE ERROR:', e);
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -3297,6 +3781,8 @@ app.put('/api/requests/bulk/submit-to-pm-office', async (req, res) => {
            foreign_affairs_comment=COALESCE($3,foreign_affairs_comment),
            foreign_affairs_updated_at=NOW()
        WHERE id = ANY($5::int[])
+         AND current_stage=$6
+         AND final_status=$2
        RETURNING *`,
       [
         STAGES.PM_OFFICE,
@@ -3304,6 +3790,7 @@ app.put('/api/requests/bulk/submit-to-pm-office', async (req, res) => {
         comment || null,
         actorId || null,
         validIds,
+        STAGES.PM_OFFICE_SUBMISSION,
       ]
     );
 
@@ -3371,7 +3858,7 @@ app.put('/api/requests/bulk/submit-to-pm-office', async (req, res) => {
     });
   } catch (e) {
     console.error('BULK PM OFFICE SUBMIT ERROR:', e);
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -3437,14 +3924,24 @@ app.put('/api/requests/:id/resubmit', async (req, res) => {
            status=$3,
            last_decision_at=NOW()
        WHERE id=$4
+         AND current_stage=$5
+         AND final_status IS NOT DISTINCT FROM $6
        RETURNING *`,
       [
         nextStage,
         STATUS.PENDING,
         displayStatus,
         id,
+        existing.current_stage,
+        existing.final_status,
       ]
     );
+
+    if (!r.rows.length) {
+      return res.status(409).json({
+        error: 'This request was just updated by someone else. Refresh and try again.',
+      });
+    }
 
     const req2 = r.rows[0];
 
@@ -3508,22 +4005,22 @@ app.put('/api/requests/:id/resubmit', async (req, res) => {
       request: req2,
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
 /* ── Requests: Delete + Audit ───────────────────────────── */
 
-app.delete('/api/requests/:id', async (req, res) => {
+app.delete('/api/requests/:id', requireAdmin, async (req, res) => {
   try {
     await query(`DELETE FROM requests WHERE id=$1`, [req.params.id]);
     res.json({ message: 'Request deleted.' });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.get('/api/audit-trail', async (_req, res) => {
+app.get('/api/audit-trail', requireAdmin, async (_req, res) => {
   try {
     const r = await query(
       `SELECT
@@ -3557,11 +4054,11 @@ app.get('/api/audit-trail', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.get('/api/requests/:id/audit-trail', async (req, res) => {
+app.get('/api/requests/:id/audit-trail', requireRequestAccess, async (req, res) => {
   try {
     const r = await query(
       `SELECT
@@ -3587,13 +4084,13 @@ app.get('/api/requests/:id/audit-trail', async (req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
 /* ── Approvers / Workflow Users ─────────────────────────── */
 
-app.get('/api/requests/:id/workflow-approvers', async (req, res) => {
+app.get('/api/requests/:id/workflow-approvers', requireRequestAccess, async (req, res) => {
   try {
     const requestResult = await query(
       `SELECT *
@@ -3634,7 +4131,7 @@ app.get('/api/requests/:id/workflow-approvers', async (req, res) => {
 
     res.json(approvers);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -3657,11 +4154,11 @@ app.get('/api/state-ministers', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.post('/api/state-ministers', async (req, res) => {
+app.post('/api/state-ministers', requireAdmin, async (req, res) => {
   try {
     const { sector, department, fullName, email, password, role } = req.body;
 
@@ -3704,11 +4201,11 @@ app.post('/api/state-ministers', async (req, res) => {
 
     res.status(201).json(r.rows[0]);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.put('/api/state-ministers/:id', async (req, res) => {
+app.put('/api/state-ministers/:id', requireAdmin, async (req, res) => {
   try {
     const { sector, department, fullName, email, role } = req.body;
 
@@ -3744,11 +4241,11 @@ app.put('/api/state-ministers/:id', async (req, res) => {
       approver: r.rows[0],
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.delete('/api/state-ministers/:id', async (req, res) => {
+app.delete('/api/state-ministers/:id', requireAdmin, async (req, res) => {
   try {
     await query(
       `DELETE FROM users
@@ -3758,13 +4255,13 @@ app.delete('/api/state-ministers/:id', async (req, res) => {
 
     res.json({ message: 'Approver deleted.' });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
 /* ── Users ──────────────────────────────────────────────── */
 
-app.get('/api/users', async (_req, res) => {
+app.get('/api/users', requireAdmin, async (_req, res) => {
   try {
     const r = await query(
       `SELECT
@@ -3786,11 +4283,11 @@ app.get('/api/users', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.get('/api/users/pending', authenticateUser, requireAdmin, async (_req, res) => {
+app.get('/api/users/pending', requireAdmin, async (_req, res) => {
   try {
     const r = await query(
       `SELECT
@@ -3818,7 +4315,7 @@ app.get('/api/users/pending', authenticateUser, requireAdmin, async (_req, res) 
   }
 });
 
-app.post('/api/users', async (req, res) => {
+app.post('/api/users', requireAdmin, guardPrivilegedRoleChange, async (req, res) => {
   try {
     const {
       fullName,
@@ -3895,11 +4392,11 @@ app.post('/api/users', async (req, res) => {
 
     res.status(201).json(r.rows[0]);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.put('/api/users/:id/approve', authenticateUser, requireAdmin, async (req, res) => {
+app.put('/api/users/:id/approve', requireAdmin, async (req, res) => {
   try {
     const r = await query(
       `UPDATE users
@@ -3930,7 +4427,7 @@ app.put('/api/users/:id/approve', authenticateUser, requireAdmin, async (req, re
   }
 });
 
-app.put('/api/users/:id/reject', authenticateUser, requireAdmin, async (req, res) => {
+app.put('/api/users/:id/reject', requireAdmin, async (req, res) => {
   try {
     const r = await query(
       `UPDATE users
@@ -3961,7 +4458,7 @@ app.put('/api/users/:id/reject', authenticateUser, requireAdmin, async (req, res
   }
 });
 
-app.put('/api/users/:id', async (req, res) => {
+app.put('/api/users/:id', requireAdmin, guardPrivilegedRoleChange, async (req, res) => {
   try {
     const {
       fullName,
@@ -4035,11 +4532,11 @@ app.put('/api/users/:id', async (req, res) => {
       user: r.rows[0],
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.delete('/api/users/:id', async (req, res) => {
+app.delete('/api/users/:id', requireAdmin, guardPrivilegedRoleChange, async (req, res) => {
   try {
     const check = (
       await query(`SELECT id,role FROM users WHERE id=$1`, [req.params.id])
@@ -4059,11 +4556,11 @@ app.delete('/api/users/:id', async (req, res) => {
 
     res.json({ message: 'User deleted.' });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.put('/api/users/:id/reset-password', async (req, res) => {
+app.put('/api/users/:id/reset-password', requireAdmin, guardPrivilegedRoleChange, async (req, res) => {
   try {
     const { newPassword } = req.body;
 
@@ -4102,11 +4599,11 @@ app.put('/api/users/:id/reset-password', async (req, res) => {
 
     res.json({ message: 'Password reset.' });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.put('/api/users/:id/change-password', async (req, res) => {
+app.put('/api/users/:id/change-password', requireSelf, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
 
@@ -4147,7 +4644,7 @@ app.put('/api/users/:id/change-password', async (req, res) => {
 
     res.json({ message: 'Password updated.' });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 /* ── Stats & Dashboard ──────────────────────────────────── */
@@ -4226,7 +4723,7 @@ app.get('/api/stats', async (req, res) => {
       requestTypeCounts,
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4281,7 +4778,7 @@ app.get('/api/dashboard/pending-by-sector', async (req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4327,7 +4824,7 @@ app.get('/api/dashboard/overdue-requests', async (req, res) => {
       requests: requestsResult.rows,
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4381,7 +4878,7 @@ app.get('/api/dashboard/approved-by-sector', async (req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4399,7 +4896,7 @@ app.get('/api/reports/status-summary', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4423,7 +4920,7 @@ app.get('/api/reports/sector-status', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4443,7 +4940,7 @@ app.get('/api/reports/monthly-requests', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4460,7 +4957,7 @@ app.get('/api/reports/stage-summary', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4483,7 +4980,7 @@ app.get('/api/reports/funding-summary', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4535,7 +5032,7 @@ app.get('/api/reports/office-minister-summary', async (_req, res) => {
       affiliateByOrganization: affiliate.rows,
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4627,13 +5124,65 @@ app.get('/api/reports/currently-abroad', async (_req, res) => {
       travelers: travelers.rows,
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
+  }
+});
+
+/* Decision-maker report: summary for leadership, with Word / Excel downloads. */
+
+const requireReportRole = (req, res, next) => {
+  if (!decisionReport.REPORT_ROLES.includes(req.user?.role)) {
+    return res.status(403).json({
+      error: 'Reports are available to administrators, the Minister and Office Heads.',
+    });
+  }
+
+  return next();
+};
+
+app.get('/api/reports/decision-summary', requireReportRole, async (req, res) => {
+  try {
+    const report = await decisionReport.fetchDecisionReport(query, req.query);
+    res.json(decisionReport.toClientJson(report));
+  } catch (e) {
+    sendServerError(res, e);
+  }
+});
+
+app.get('/api/reports/decision-summary/export', requireReportRole, async (req, res) => {
+  const format = String(req.query.format || '').toLowerCase();
+
+  if (!['docx', 'xlsx'].includes(format)) {
+    return res.status(400).json({ error: 'Choose a Word (docx) or Excel (xlsx) download.' });
+  }
+
+  try {
+    const report = await decisionReport.fetchDecisionReport(query, req.query);
+    const file =
+      format === 'docx'
+        ? decisionReport.buildDecisionDocx(report)
+        : decisionReport.buildDecisionXlsx(report);
+
+    res.setHeader(
+      'Content-Type',
+      format === 'docx'
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${decisionReport.exportFileName(format)}"`
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    return res.send(file);
+  } catch (e) {
+    return sendServerError(res, e);
   }
 });
 
 /* ── PDF Generation ─────────────────────────────────────── */
 
-app.get('/api/generate-pdf/:id', async (req, res) => {
+app.get('/api/generate-pdf/:id', requireRequestAccess, async (req, res) => {
   try {
     const r = (
       await query(`SELECT * FROM requests WHERE id=$1`, [req.params.id])
@@ -4666,7 +5215,7 @@ app.get('/api/generate-pdf/:id', async (req, res) => {
       fs.mkdirSync(pdfDir, { recursive: true });
     }
 
-    const filePath = path.join(pdfDir, `travel-request-${req.params.id}.pdf`);
+    const filePath = path.join(pdfDir, `travel-request-${req.params.id}-${Date.now()}.pdf`);
     const fontPath = path.join(
       __dirname,
       'fonts',
@@ -4841,13 +5390,15 @@ app.get('/api/generate-pdf/:id', async (req, res) => {
 
     doc.end();
 
-    stream.on('finish', () => res.download(filePath));
+    stream.on('finish', () =>
+      res.download(filePath, `travel-request-${req.params.id}.pdf`, () => fs.unlink(filePath, () => {}))
+    );
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.get('/api/generate-pdf-summary/:id', async (req, res) => {
+app.get('/api/generate-pdf-summary/:id', requireRequestAccess, async (req, res) => {
   try {
     const r = (
       await query(`SELECT * FROM requests WHERE id=$1`, [req.params.id])
@@ -4863,7 +5414,7 @@ app.get('/api/generate-pdf-summary/:id', async (req, res) => {
       fs.mkdirSync(pdfDir, { recursive: true });
     }
 
-    const filePath = path.join(pdfDir, `travel-request-${req.params.id}.pdf`);
+    const filePath = path.join(pdfDir, `travel-request-summary-${req.params.id}-${Date.now()}.pdf`);
     const fontPath = path.join(
       __dirname,
       'fonts',
@@ -4926,9 +5477,11 @@ app.get('/api/generate-pdf-summary/:id', async (req, res) => {
 
     doc.end();
 
-    stream.on('finish', () => res.download(filePath));
+    stream.on('finish', () =>
+      res.download(filePath, `travel-request-summary-${req.params.id}.pdf`, () => fs.unlink(filePath, () => {}))
+    );
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -4961,7 +5514,7 @@ app.get('/api/moa-sectors', async (_req, res) => {
   }
 });
 
-app.post('/api/moa-sectors', async (req, res) => {
+app.post('/api/moa-sectors', requireAdmin, async (req, res) => {
   try {
     const { name, workflowType } = req.body;
     const cleanName = String(name || '').trim();
@@ -5001,7 +5554,7 @@ app.post('/api/moa-sectors', async (req, res) => {
   }
 });
 
-app.put('/api/moa-sectors/:id', async (req, res) => {
+app.put('/api/moa-sectors/:id', requireAdmin, async (req, res) => {
   let client;
   let inTransaction = false;
 
@@ -5096,7 +5649,7 @@ app.put('/api/moa-sectors/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/moa-sectors/:id', async (req, res) => {
+app.delete('/api/moa-sectors/:id', requireAdmin, async (req, res) => {
   try {
     const existing = (
       await query(`SELECT id,name FROM moa_sectors WHERE id=$1`, [
@@ -5200,7 +5753,7 @@ app.get('/api/moa-executive-offices', async (req, res) => {
   }
 });
 
-app.post('/api/moa-executive-offices', async (req, res) => {
+app.post('/api/moa-executive-offices', requireAdmin, async (req, res) => {
   try {
     const { sectorId, name } = req.body;
     const cleanName = String(name || '').trim();
@@ -5241,7 +5794,7 @@ app.post('/api/moa-executive-offices', async (req, res) => {
   }
 });
 
-app.put('/api/moa-executive-offices/:id', async (req, res) => {
+app.put('/api/moa-executive-offices/:id', requireAdmin, async (req, res) => {
   let client;
   let inTransaction = false;
 
@@ -5372,7 +5925,7 @@ app.put('/api/moa-executive-offices/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/moa-executive-offices/:id', async (req, res) => {
+app.delete('/api/moa-executive-offices/:id', requireAdmin, async (req, res) => {
   try {
     const existing = (
       await query(
@@ -5491,7 +6044,7 @@ app.get('/api/moa-projects', async (req, res) => {
   }
 });
 
-app.post('/api/moa-projects', async (req, res) => {
+app.post('/api/moa-projects', requireAdmin, async (req, res) => {
   let client;
   let inTransaction = false;
 
@@ -5580,7 +6133,7 @@ app.post('/api/moa-projects', async (req, res) => {
   }
 });
 
-app.put('/api/moa-projects/:id', async (req, res) => {
+app.put('/api/moa-projects/:id', requireAdmin, async (req, res) => {
   let client;
   let inTransaction = false;
 
@@ -5708,7 +6261,7 @@ app.put('/api/moa-projects/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/moa-projects/:id', async (req, res) => {
+app.delete('/api/moa-projects/:id', requireAdmin, async (req, res) => {
   try {
     const existing = (
       await query(
@@ -5778,11 +6331,11 @@ app.get('/api/affiliate-institutions', async (_req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
-app.post('/api/affiliate-institutions', async (req, res) => {
+app.post('/api/affiliate-institutions', requireAdmin, async (req, res) => {
   let client;
   let inTransaction = false;
 
@@ -5852,7 +6405,7 @@ app.post('/api/affiliate-institutions', async (req, res) => {
   }
 });
 
-app.put('/api/affiliate-institutions/:id', async (req, res) => {
+app.put('/api/affiliate-institutions/:id', requireAdmin, async (req, res) => {
   let client;
   let inTransaction = false;
 
@@ -5955,7 +6508,7 @@ app.put('/api/affiliate-institutions/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/affiliate-institutions/:id', async (req, res) => {
+app.delete('/api/affiliate-institutions/:id', requireAdmin, async (req, res) => {
   try {
     const r = await query(
       `DELETE FROM affiliate_institutions
@@ -5972,7 +6525,7 @@ app.delete('/api/affiliate-institutions/:id', async (req, res) => {
 
     res.json({ message: 'Organization deleted.' });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -5980,7 +6533,7 @@ app.delete('/api/affiliate-institutions/:id', async (req, res) => {
 
 app.get('/api/notifications', async (req, res) => {
   try {
-    const { email } = req.query;
+    const email = req.user.email;
 
     if (!email) {
       return res.status(400).json({
@@ -5998,7 +6551,7 @@ app.get('/api/notifications', async (req, res) => {
 
     res.json(r.rows);
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -6008,8 +6561,9 @@ app.put('/api/notifications/:id/read', async (req, res) => {
       `UPDATE notifications
        SET is_read=true
        WHERE id=$1
+         AND LOWER(TRIM(user_email))=LOWER(TRIM($2))
        RETURNING *`,
-      [req.params.id]
+      [req.params.id, req.user.email]
     );
 
     if (!r.rows.length) {
@@ -6023,7 +6577,7 @@ app.put('/api/notifications/:id/read', async (req, res) => {
       notification: r.rows[0],
     });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
@@ -6033,12 +6587,12 @@ app.put('/api/notifications/read-all/:email', async (req, res) => {
       `UPDATE notifications
        SET is_read=true
        WHERE LOWER(TRIM(user_email))=LOWER(TRIM($1))`,
-      [req.params.email]
+      [req.user.email]
     );
 
     res.json({ message: 'All notifications marked as read.' });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 

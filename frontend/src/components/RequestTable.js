@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import API from "../services/api";
+import { confirmDialog, notify, promptDialog } from "./Feedback";
 import "./RequestTable.css";
 
 const normalizeText = (value) => String(value || "").toLowerCase();
@@ -72,8 +73,23 @@ function RequestTable() {
       ? "http://localhost:5000"
       : window.location.origin);
 
-  const getPdfUrl = (id) => `${API_ORIGIN}/api/generate-pdf/${id}`;
-  const getUploadUrl = (fileName) => `${API_ORIGIN}/uploads/${fileName}`;
+  // Files and PDFs need a login, so ask the API for a short-lived link first.
+  const openProtectedFile = async (requestId, target, event) => {
+    if (event) event.preventDefault();
+
+    const tab = window.open("", "_blank");
+
+    try {
+      const { data } = await API.post(`/requests/${requestId}/download-link`, { target });
+      const url = `${API_ORIGIN}${data.url}`;
+
+      if (tab) tab.location.href = url;
+      else window.location.assign(url);
+    } catch (error) {
+      if (tab) tab.close();
+      notify(error?.response?.data?.error || "Unable to open this file.", "error");
+    }
+  };
 
   const getRoleAliases = (role) => {
     const aliases = {
@@ -738,8 +754,9 @@ function RequestTable() {
     if (updatingId || !canSendDecisionReminder(request)) return;
 
     const approverLabel = formatStage(request.current_stage);
-    const confirmed = window.confirm(
-      `Send a reminder to the current ${approverLabel} approver for request #${request.id}?`
+    const confirmed = await confirmDialog(
+      `Send a reminder to the current ${approverLabel} approver for request #${request.id}?`,
+      { confirmLabel: "Send reminder" }
     );
 
     if (!confirmed) return;
@@ -787,12 +804,17 @@ function RequestTable() {
     ].includes(request.current_stage);
 
     if (returnsToExpert) {
-      comment = prompt("Enter correction / rejection comment");
+      comment = await promptDialog("Enter correction / rejection comment", {
+        title: "Return or reject request",
+        confirmLabel: "Reject",
+        required: true,
+      });
 
       if (!comment || !comment.trim()) return;
     } else {
-      const confirmReject = window.confirm(
-        "Are you sure you want to reject this request?"
+      const confirmReject = await confirmDialog(
+        "Are you sure you want to reject this request?",
+        { danger: true, confirmLabel: "Reject" }
       );
 
       if (!confirmReject) return;
@@ -802,7 +824,11 @@ function RequestTable() {
   };
 
   const amendRequest = async (id) => {
-    const comment = prompt("Enter amendment comment");
+    const comment = await promptDialog("Enter amendment comment", {
+      title: "Request amendment",
+      confirmLabel: "Send for amendment",
+      required: true,
+    });
 
     if (!comment || !comment.trim()) return;
 
@@ -810,11 +836,19 @@ function RequestTable() {
   };
 
   const updatePmOfficeStatus = async (id, action) => {
-    const comment = prompt(
-      action === "pm_office_approved"
+    const isApproval = action === "pm_office_approved";
+    const comment = await promptDialog(
+      isApproval
         ? "Enter PM Office approval note, if any"
-        : "Enter PM Office rejection reason"
+        : "Enter PM Office rejection reason",
+      {
+        title: isApproval ? "PM Office approval" : "PM Office rejection",
+        confirmLabel: isApproval ? "Approve" : "Reject",
+        required: !isApproval,
+      }
     );
+
+    if (comment === null) return;
 
     if (action === "pm_office_rejected" && (!comment || !comment.trim())) {
       return;
@@ -980,16 +1014,22 @@ function RequestTable() {
     let comment = "";
 
     if (isReject) {
-      comment = prompt(
-        "Enter one comment/reason to apply to all selected requests"
+      comment = await promptDialog(
+        "Enter one comment/reason to apply to all selected requests",
+        {
+          title: "Reject selected requests",
+          confirmLabel: "Reject",
+          required: true,
+        }
       );
 
       if (!comment || !comment.trim()) return;
     } else {
-      const confirmApprove = window.confirm(
+      const confirmApprove = await confirmDialog(
         `Accept ${selectedVisibleRequests.length} selected request${
           selectedVisibleRequests.length === 1 ? "" : "s"
-        }?`
+        }?`,
+        { confirmLabel: "Accept" }
       );
 
       if (!confirmApprove) return;
@@ -1070,8 +1110,9 @@ function RequestTable() {
   };
 
   const deleteRequest = async (id) => {
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this request?"
+    const confirmDelete = await confirmDialog(
+      "Are you sure you want to delete this request?",
+      { danger: true, confirmLabel: "Delete" }
     );
 
     if (!confirmDelete) return;
@@ -1098,7 +1139,7 @@ function RequestTable() {
   };
 
   const openPdf = (id) => {
-    window.open(getPdfUrl(id), "_blank");
+    openProtectedFile(id, "pdf");
   };
 
   const renderSectorDepartment = (request, label = "Structure") => (
@@ -1948,9 +1989,10 @@ function RequestTable() {
             <div className="attachment-review">
               {viewingRequest.passport_file ? (
                 <a
-                  href={getUploadUrl(viewingRequest.passport_file)}
-                  target="_blank"
-                  rel="noreferrer"
+                  href="#"
+                  onClick={(event) =>
+                    openProtectedFile(viewingRequest.id, "passport", event)
+                  }
                   className="attachment-card"
                 >
                   <div className="attachment-title">Passport Copy</div>
@@ -1964,9 +2006,10 @@ function RequestTable() {
 
               {viewingRequest.invitation_letter ? (
                 <a
-                  href={getUploadUrl(viewingRequest.invitation_letter)}
-                  target="_blank"
-                  rel="noreferrer"
+                  href="#"
+                  onClick={(event) =>
+                    openProtectedFile(viewingRequest.id, "invitation", event)
+                  }
                   className="attachment-card"
                 >
                   <div className="attachment-title">Invitation Letter</div>
@@ -1982,9 +2025,10 @@ function RequestTable() {
 
               {viewingRequest.tor_file ? (
                 <a
-                  href={getUploadUrl(viewingRequest.tor_file)}
-                  target="_blank"
-                  rel="noreferrer"
+                  href="#"
+                  onClick={(event) =>
+                    openProtectedFile(viewingRequest.id, "tor", event)
+                  }
                   className="attachment-card"
                 >
                   <div className="attachment-title">TOR Document</div>

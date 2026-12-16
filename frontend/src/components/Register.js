@@ -452,8 +452,9 @@ function Register({ setActiveAuthPage }) {
             <h3>Personal Information</h3>
             <div className="auth-form-grid">
               <div className="form-group">
-                <label>Full Name *</label>
+                <label htmlFor="register-full-name">Full Name *</label>
                 <input
+                  id="register-full-name"
                   type="text"
                   name="fullName"
                   placeholder="Enter full name"
@@ -464,8 +465,9 @@ function Register({ setActiveAuthPage }) {
               </div>
 
               <div className="form-group">
-                <label>Email Address *</label>
+                <label htmlFor="register-email-address">Email Address *</label>
                 <input
+                  id="register-email-address"
                   type="email"
                   name="email"
                   placeholder="Enter email address"
@@ -476,8 +478,9 @@ function Register({ setActiveAuthPage }) {
               </div>
 
               <div className="form-group">
-                <label>Phone *</label>
+                <label htmlFor="register-phone">Phone *</label>
                 <input
+                  id="register-phone"
                   type="text"
                   name="phone"
                   placeholder="09..., 9..., +251 9..."
@@ -489,8 +492,9 @@ function Register({ setActiveAuthPage }) {
               </div>
 
               <div className="form-group">
-                <label>Position *</label>
+                <label htmlFor="register-position">Position *</label>
                 <input
+                  id="register-position"
                   type="text"
                   name="position"
                   placeholder="Enter position"
@@ -505,8 +509,9 @@ function Register({ setActiveAuthPage }) {
             <h3>Organization Assignment</h3>
 
             <div className="form-group">
-              <label>Organization *</label>
+              <label htmlFor="register-organization">Organization *</label>
               <select
+                id="register-organization"
                 name="organizationType"
                 value={formData.organizationType}
                 onChange={handleChange}
@@ -521,8 +526,9 @@ function Register({ setActiveAuthPage }) {
             {formData.organizationType === 'MoA' && (
               <>
                 <div className="form-group">
-                  <label>Select Your Structure *</label>
+                  <label htmlFor="register-select-your-structure">Select Your Structure *</label>
                   <select
+                    id="register-select-your-structure"
                     name="moaAssignmentType"
                     value={formData.moaAssignmentType}
                     onChange={handleChange}
@@ -539,8 +545,9 @@ function Register({ setActiveAuthPage }) {
                   <div className="form-group">
                     {isMoaProject ? (
                       <>
-                        <label>Project *</label>
+                        <label htmlFor="register-project">Project *</label>
                         <select
+                          id="register-project"
                           name="department"
                           value={formData.department}
                           onChange={handleChange}
@@ -563,8 +570,9 @@ function Register({ setActiveAuthPage }) {
                       </>
                     ) : (
                       <>
-                        <label>Organization Structure *</label>
+                        <label htmlFor="register-organization-structure">Organization Structure *</label>
                         <select
+                          id="register-organization-structure"
                           name="sectorId"
                           value={formData.sectorId}
                           onChange={handleChange}
@@ -596,8 +604,9 @@ function Register({ setActiveAuthPage }) {
 
                   {isMoaAdvisor ? (
                     <div className="form-group">
-                      <label>Advisor Routing</label>
+                      <label htmlFor="register-advisor-routing">Advisor Routing</label>
                       <input
+                        id="register-advisor-routing"
                         type="text"
                         value="Advisor"
                         disabled
@@ -609,8 +618,9 @@ function Register({ setActiveAuthPage }) {
                     </div>
                   ) : isMoaProject ? (
                     <div className="form-group">
-                      <label>Parent Structure</label>
+                      <label htmlFor="register-parent-structure">Parent Structure</label>
                       <input
+                        id="register-parent-structure"
                         type="text"
                         value={selectedProject?.parent_structure_name || 'Linked after project selection'}
                         disabled
@@ -622,8 +632,9 @@ function Register({ setActiveAuthPage }) {
                     </div>
                   ) : (
                     <div className="form-group">
-                      <label>Lead Executive Office *</label>
+                      <label htmlFor="register-lead-executive-office">Lead Executive Office *</label>
                       <select
+                        id="register-lead-executive-office"
                         name="department"
                         value={formData.department}
                         onChange={handleChange}
@@ -684,8 +695,9 @@ function Register({ setActiveAuthPage }) {
             {formData.organizationType === 'Affiliate Institute' && (
               <div className="auth-form-grid">
                 <div className="form-group">
-                  <label>Affiliate Institute *</label>
+                  <label htmlFor="register-affiliate-institute">Affiliate Institute *</label>
                   <select
+                    id="register-affiliate-institute"
                     name="organizationName"
                     value={formData.organizationName}
                     onChange={handleChange}
@@ -707,8 +719,9 @@ function Register({ setActiveAuthPage }) {
                 </div>
 
                 <div className="form-group">
-                  <label>Department</label>
+                  <label htmlFor="register-department">Department</label>
                   <input
+                    id="register-department"
                     type="text"
                     name="department"
                     placeholder="Enter department"
@@ -724,9 +737,9 @@ function Register({ setActiveAuthPage }) {
             <h3>Account Security</h3>
             <div className="auth-form-grid">
               <div className="form-group">
-                <label>Password *</label>
+                <label htmlFor="register-password">Password *</label>
                 <div className="password-field">
-                  <input
+                  <input id="register-password"
                     type={showPassword ? 'text' : 'password'}
                     name="password"
                     placeholder="Create password"
@@ -750,9 +763,9 @@ function Register({ setActiveAuthPage }) {
               </div>
 
               <div className="form-group">
-                <label>Confirm Password *</label>
+                <label htmlFor="register-confirm-password">Confirm Password *</label>
                 <div className="password-field">
-                  <input
+                  <input id="register-confirm-password"
                     type={showConfirmPassword ? 'text' : 'password'}
                     name="confirmPassword"
                     placeholder="Confirm password"

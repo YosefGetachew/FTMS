@@ -179,7 +179,6 @@
 .reports-forecast-strip > div {
   border: 1px solid rgba(245, 158, 11, 0.25);
   border-radius: 10px;
-  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%);
   padding: 14px;
 }
 
@@ -267,7 +266,6 @@
   overflow: hidden;
   border: 1px solid rgba(15, 118, 110, 0.24);
   border-radius: 10px;
-  background: linear-gradient(180deg, #ecfdf5 0%, #ffffff 100%);
   padding: 18px;
   box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
 }

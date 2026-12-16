@@ -272,7 +272,6 @@
 .travel-status-layout {
   display: grid;
   grid-template-columns: minmax(220px, 0.58fr) minmax(0, 1.35fr) minmax(280px, 0.72fr);
-  gap: 14px;
   align-items: start;
 }
 
@@ -334,7 +333,6 @@
   padding: 10px 11px;
   border: 1px solid #e2e8f0;
   border-left: 4px solid #2563eb;
-  border-radius: 8px;
   background: #fff;
   color: inherit;
   cursor: pointer;
@@ -539,7 +537,6 @@
   min-height: auto;
   padding: 10px 12px;
   border: 0;
-  border-radius: 10px;
   background: transparent;
 }
 

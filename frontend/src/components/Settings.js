@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import API from "../services/api";
+import { notify, confirmDialog } from "./Feedback";
 import "./Settings.css";
 
 function Settings() {
@@ -552,7 +553,7 @@ function Settings() {
       setAffiliateInstitutions(response.data || []);
     } catch (error) {
       console.error(error);
-      alert("Failed to load affiliate institutions");
+      notify("Failed to load affiliate institutions");
     }
   };
 
@@ -562,7 +563,7 @@ function Settings() {
       setSectorApprovers(response.data || []);
     } catch (error) {
       console.error(error);
-      alert("Failed to load workflow approvers");
+      notify("Failed to load workflow approvers");
     }
   };
 
@@ -572,7 +573,7 @@ function Settings() {
       setMoaSectors(response.data || []);
     } catch (error) {
       console.error(error);
-      alert("Failed to load MoA structure list");
+      notify("Failed to load MoA structure list");
     }
   };
 
@@ -582,7 +583,7 @@ function Settings() {
       setExecutiveOffices(response.data || []);
     } catch (error) {
       console.error(error);
-      alert("Failed to load Executive Offices");
+      notify("Failed to load Executive Offices");
     }
   };
 
@@ -592,13 +593,13 @@ function Settings() {
       setMoaProjects(response.data || []);
     } catch (error) {
       console.error(error);
-      alert("Failed to load MoA projects");
+      notify("Failed to load MoA projects");
     }
   };
 
   const addOrganization = async () => {
     if (!organizationName.trim()) {
-      alert("Organization name is required");
+      notify("Organization name is required");
       return;
     }
 
@@ -621,13 +622,13 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to add organization");
+      notify(error.response?.data?.error || "Failed to add organization");
     }
   };
 
   const updateOrganization = async () => {
     if (!editingOrganization?.organization_name?.trim()) {
-      alert("Organization name is required");
+      notify("Organization name is required");
       return;
     }
 
@@ -645,13 +646,14 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to update organization");
+      notify(error.response?.data?.error || "Failed to update organization");
     }
   };
 
   const deleteOrganization = async (id) => {
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this organization?"
+    const confirmDelete = await confirmDialog(
+      "Are you sure you want to delete this organization?",
+      { danger: true, confirmLabel: "Delete" }
     );
 
     if (!confirmDelete) return;
@@ -661,13 +663,13 @@ function Settings() {
       fetchAffiliateInstitutions();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to delete organization");
+      notify(error.response?.data?.error || "Failed to delete organization");
     }
   };
 
   const addMoaSector = async () => {
     if (!sectorName.trim() || !sectorWorkflowType) {
-      alert("Structure name and type are required");
+      notify("Structure name and type are required");
       return;
     }
 
@@ -683,13 +685,13 @@ function Settings() {
       fetchMoaSectors();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to add structure");
+      notify(error.response?.data?.error || "Failed to add structure");
     }
   };
 
   const updateMoaSector = async () => {
     if (!editingSector?.name?.trim() || !editingSector?.workflow_type) {
-      alert("Structure name and type are required");
+      notify("Structure name and type are required");
       return;
     }
 
@@ -705,13 +707,14 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to update structure");
+      notify(error.response?.data?.error || "Failed to update structure");
     }
   };
 
   const deleteMoaSector = async (id) => {
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this structure? All Lead Executive Offices under it will also be deleted."
+    const confirmDelete = await confirmDialog(
+      "Are you sure you want to delete this structure? All Lead Executive Offices under it will also be deleted.",
+      { danger: true, confirmLabel: "Delete" }
     );
 
     if (!confirmDelete) return;
@@ -722,13 +725,13 @@ function Settings() {
       fetchExecutiveOffices();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to delete structure");
+      notify(error.response?.data?.error || "Failed to delete structure");
     }
   };
 
   const addExecutiveOffice = async () => {
     if (!selectedSectorId || !executiveOfficeName.trim()) {
-      alert("Please select a parent structure and enter the Lead Executive Office name");
+      notify("Please select a parent structure and enter the Lead Executive Office name");
       return;
     }
 
@@ -745,7 +748,7 @@ function Settings() {
       fetchExecutiveOffices();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to add Executive Office");
+      notify(error.response?.data?.error || "Failed to add Executive Office");
     }
   };
 
@@ -754,7 +757,7 @@ function Settings() {
       !editingExecutiveOffice?.sector_id ||
       !editingExecutiveOffice?.name?.trim()
     ) {
-      alert("Parent structure and Lead Executive Office name are required");
+      notify("Parent structure and Lead Executive Office name are required");
       return;
     }
 
@@ -769,13 +772,14 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to update Executive Office");
+      notify(error.response?.data?.error || "Failed to update Executive Office");
     }
   };
 
   const deleteExecutiveOffice = async (id) => {
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this Executive Office?"
+    const confirmDelete = await confirmDialog(
+      "Are you sure you want to delete this Executive Office?",
+      { danger: true, confirmLabel: "Delete" }
     );
 
     if (!confirmDelete) return;
@@ -785,13 +789,13 @@ function Settings() {
       fetchExecutiveOffices();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to delete Executive Office");
+      notify(error.response?.data?.error || "Failed to delete Executive Office");
     }
   };
 
   const addMoaProject = async () => {
     if (!projectParentStructureId || !projectName.trim()) {
-      alert("Please select a parent structure and enter the project name");
+      notify("Please select a parent structure and enter the project name");
       return;
     }
 
@@ -817,13 +821,13 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to add project");
+      notify(error.response?.data?.error || "Failed to add project");
     }
   };
 
   const updateMoaProject = async () => {
     if (!editingProject?.parent_structure_id || !editingProject?.project_name?.trim()) {
-      alert("Parent structure and project name are required");
+      notify("Parent structure and project name are required");
       return;
     }
 
@@ -842,13 +846,14 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to update project");
+      notify(error.response?.data?.error || "Failed to update project");
     }
   };
 
   const deleteMoaProject = async (id) => {
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this project?"
+    const confirmDelete = await confirmDialog(
+      "Are you sure you want to delete this project?",
+      { danger: true, confirmLabel: "Delete" }
     );
 
     if (!confirmDelete) return;
@@ -858,7 +863,7 @@ function Settings() {
       fetchMoaProjects();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to delete project");
+      notify(error.response?.data?.error || "Failed to delete project");
     }
   };
 
@@ -869,7 +874,7 @@ function Settings() {
       !approverPassword.trim() ||
       !approverRole
     ) {
-      alert("Full name, email, password, and role are required");
+      notify("Full name, email, password, and role are required");
       return;
     }
 
@@ -882,21 +887,21 @@ function Settings() {
 
     if (approverStructureType === "affiliate_structure") {
       if (!sector.trim()) {
-        alert("Please select the Affiliate Institution for this Director General");
+        notify("Please select the Affiliate Institution for this Director General");
         return;
       }
 
       finalSector = sector.trim();
     } else if (approverRole === "state_minister") {
       if (!sector.trim()) {
-        alert("Please select the sector for this State Minister");
+        notify("Please select the sector for this State Minister");
         return;
       }
 
       finalSector = sector.trim();
     } else if (isLeadExecutiveRole(approverRole)) {
       if (!sector.trim() || !approverOffice.trim()) {
-        alert(
+        notify(
           "Please select the parent structure and Lead Executive Office for this Lead Executive Officer"
         );
         return;
@@ -906,7 +911,7 @@ function Settings() {
       finalDepartment = approverOffice.trim();
     } else if (isProjectCoordinatorRole(approverRole)) {
       if (!sector.trim() || !approverOffice.trim()) {
-        alert(
+        notify(
           "Please select the parent structure and Project for this Project Coordinator"
         );
         return;
@@ -916,7 +921,7 @@ function Settings() {
       finalDepartment = approverOffice.trim();
     } else if (isParentRole) {
       if (!sector.trim()) {
-        alert(`Please select the ${getStructureLabelForApproverRole(approverRole)}`);
+        notify(`Please select the ${getStructureLabelForApproverRole(approverRole)}`);
         return;
       }
 
@@ -946,7 +951,7 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to add approver");
+      notify(error.response?.data?.error || "Failed to add approver");
     }
   };
 
@@ -956,7 +961,7 @@ function Settings() {
       !editingApprover?.email?.trim() ||
       !editingApprover?.role
     ) {
-      alert("Full name, email, and role are required");
+      notify("Full name, email, and role are required");
       return;
     }
 
@@ -967,7 +972,7 @@ function Settings() {
       isStructureOwnerRole(editingApprover.role) &&
       !updatedSector.trim()
     ) {
-      alert(
+      notify(
         `Please select the ${getStructureLabelForApproverRole(
           editingApprover.role
         )}`
@@ -979,7 +984,7 @@ function Settings() {
       isLeadExecutiveRole(editingApprover.role) &&
       (!updatedSector.trim() || !updatedDepartment.trim())
     ) {
-      alert(
+      notify(
         "Please select the parent structure and Lead Executive Office for this Lead Executive Officer"
       );
       return;
@@ -989,7 +994,7 @@ function Settings() {
       isProjectCoordinatorRole(editingApprover.role) &&
       (!updatedSector.trim() || !updatedDepartment.trim())
     ) {
-      alert(
+      notify(
         "Please select the parent structure and Project for this Project Coordinator"
       );
       return;
@@ -1008,13 +1013,14 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to update approver");
+      notify(error.response?.data?.error || "Failed to update approver");
     }
   };
 
   const deleteSectorApprover = async (id) => {
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this approver?"
+    const confirmDelete = await confirmDialog(
+      "Are you sure you want to delete this approver?",
+      { danger: true, confirmLabel: "Delete" }
     );
 
     if (!confirmDelete) return;
@@ -1024,7 +1030,7 @@ function Settings() {
       fetchSectorApprovers();
     } catch (error) {
       console.error(error);
-      alert(error.response?.data?.error || "Failed to delete approver");
+      notify(error.response?.data?.error || "Failed to delete approver");
     }
   };
 
@@ -1073,8 +1079,9 @@ function Settings() {
 
         <div className="affiliate-institution-grid">
           <div className="settings-group affiliate-organization-name">
-            <label>Organization Name</label>
+            <label htmlFor="settings-organization-name">Organization Name</label>
             <input
+              id="settings-organization-name"
               type="text"
               value={organizationName}
               onChange={(e) => setOrganizationName(e.target.value)}
@@ -1083,8 +1090,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>General Director Name</label>
+            <label htmlFor="settings-general-director-name">General Director Name</label>
             <input
+              id="settings-general-director-name"
               type="text"
               value={generalDirectorName}
               onChange={(e) => setGeneralDirectorName(e.target.value)}
@@ -1093,8 +1101,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Email</label>
+            <label htmlFor="settings-email">Email</label>
             <input
+              id="settings-email"
               type="email"
               value={organizationEmail}
               onChange={(e) => setOrganizationEmail(e.target.value)}
@@ -1103,8 +1112,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Phone Number</label>
+            <label htmlFor="settings-phone-number">Phone Number</label>
             <input
+              id="settings-phone-number"
               type="text"
               value={organizationPhone}
               onChange={(e) => setOrganizationPhone(e.target.value)}
@@ -1113,8 +1123,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>General Director Temporary Password</label>
+            <label htmlFor="settings-general-director-temporary-password">General Director Temporary Password</label>
             <input
+              id="settings-general-director-temporary-password"
               type="password"
               value={generalDirectorPassword}
               onChange={(e) => setGeneralDirectorPassword(e.target.value)}
@@ -1216,8 +1227,9 @@ function Settings() {
 
         <div className="moa-structure-grid">
           <div className="settings-group">
-            <label>Type</label>
+            <label htmlFor="settings-type">Type</label>
             <select
+              id="settings-type"
               value={sectorWorkflowType}
               onChange={(e) => setSectorWorkflowType(e.target.value)}
             >
@@ -1230,8 +1242,9 @@ function Settings() {
           </div>
 
           <div className="settings-group moa-structure-name">
-            <label>Structure Name</label>
+            <label htmlFor="settings-structure-name">Structure Name</label>
             <input
+              id="settings-structure-name"
               type="text"
               value={sectorName}
               onChange={(e) => setSectorName(e.target.value)}
@@ -1330,8 +1343,9 @@ function Settings() {
 
         <div className="lead-executive-office-grid">
           <div className="settings-group">
-            <label>Type</label>
+            <label htmlFor="settings-type-2">Type</label>
             <select
+              id="settings-type-2"
               value={executiveOfficeStructureType}
               onChange={(e) => {
                 setExecutiveOfficeStructureType(e.target.value);
@@ -1347,8 +1361,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Parent Structure</label>
+            <label htmlFor="settings-parent-structure">Parent Structure</label>
             <select
+              id="settings-parent-structure"
               value={selectedSectorId}
               onChange={(e) => setSelectedSectorId(e.target.value)}
             >
@@ -1365,8 +1380,9 @@ function Settings() {
           </div>
 
           <div className="settings-group lead-executive-office-name">
-            <label>Lead Executive Office Name</label>
+            <label htmlFor="settings-lead-executive-office-name">Lead Executive Office Name</label>
             <input
+              id="settings-lead-executive-office-name"
               type="text"
               value={executiveOfficeName}
               onChange={(e) => setExecutiveOfficeName(e.target.value)}
@@ -1384,8 +1400,9 @@ function Settings() {
         <h3>Lead Executive Office List</h3>
 
         <div className="settings-table-filter">
-          <label>Filter by Parent Structure</label>
+          <label htmlFor="settings-filter-by-parent-structure">Filter by Parent Structure</label>
           <select
+            id="settings-filter-by-parent-structure"
             value={executiveOfficeFilter}
             onChange={(e) => setExecutiveOfficeFilter(e.target.value)}
           >
@@ -1464,8 +1481,9 @@ function Settings() {
 
         <div className="lead-executive-office-grid">
           <div className="settings-group">
-            <label>Parent Type</label>
+            <label htmlFor="settings-parent-type">Parent Type</label>
             <select
+              id="settings-parent-type"
               value={projectStructureType}
               onChange={(e) => {
                 setProjectStructureType(e.target.value);
@@ -1481,8 +1499,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Parent Structure</label>
+            <label htmlFor="settings-parent-structure-2">Parent Structure</label>
             <select
+              id="settings-parent-structure-2"
               value={projectParentStructureId}
               onChange={(e) => setProjectParentStructureId(e.target.value)}
             >
@@ -1496,8 +1515,9 @@ function Settings() {
           </div>
 
           <div className="settings-group lead-executive-office-name">
-            <label>Project Name</label>
+            <label htmlFor="settings-project-name">Project Name</label>
             <input
+              id="settings-project-name"
               type="text"
               value={projectName}
               onChange={(e) => setProjectName(e.target.value)}
@@ -1506,8 +1526,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Project Coordinator Name</label>
+            <label htmlFor="settings-project-coordinator-name">Project Coordinator Name</label>
             <input
+              id="settings-project-coordinator-name"
               type="text"
               value={projectCoordinatorName}
               onChange={(e) => setProjectCoordinatorName(e.target.value)}
@@ -1516,8 +1537,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Email</label>
+            <label htmlFor="settings-email-2">Email</label>
             <input
+              id="settings-email-2"
               type="email"
               value={projectCoordinatorEmail}
               onChange={(e) => setProjectCoordinatorEmail(e.target.value)}
@@ -1526,8 +1548,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Phone Number</label>
+            <label htmlFor="settings-phone-number-2">Phone Number</label>
             <input
+              id="settings-phone-number-2"
               type="text"
               value={projectCoordinatorPhone}
               onChange={(e) => setProjectCoordinatorPhone(e.target.value)}
@@ -1536,8 +1559,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Coordinator Temporary Password</label>
+            <label htmlFor="settings-coordinator-temporary-password">Coordinator Temporary Password</label>
             <input
+              id="settings-coordinator-temporary-password"
               type="password"
               value={projectCoordinatorPassword}
               onChange={(e) => setProjectCoordinatorPassword(e.target.value)}
@@ -1559,8 +1583,9 @@ function Settings() {
         <h3>Project List</h3>
 
         <div className="settings-table-filter">
-          <label>Filter by Parent Structure</label>
+          <label htmlFor="settings-filter-by-parent-structure-2">Filter by Parent Structure</label>
           <select
+            id="settings-filter-by-parent-structure-2"
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
           >
@@ -1661,8 +1686,9 @@ function Settings() {
 
         <div className="workflow-approver-grid">
           <div className="settings-group">
-            <label>Approver Area</label>
+            <label htmlFor="settings-approver-area">Approver Area</label>
             <select
+              id="settings-approver-area"
               value={approverStructureType}
               onChange={(e) => handleApproverStructureTypeChange(e.target.value)}
             >
@@ -1675,14 +1701,14 @@ function Settings() {
           </div>
 
           <div className="settings-group workflow-approver-structure">
-            <label>
+            <label htmlFor="settings-approver-structure">
               {approverStructureType === "affiliate_structure"
                 ? "Affiliate Institution"
                 : "Structure"}
             </label>
 
             <>
-                <select
+                <select id="settings-approver-structure"
                   value={sector}
                   onChange={(e) => {
                     setSector(e.target.value);
@@ -1743,8 +1769,9 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>Approver Role</label>
+            <label htmlFor="settings-approver-role">Approver Role</label>
             <select
+              id="settings-approver-role"
               value={approverRole}
               onChange={(e) => handleApproverRoleChange(e.target.value)}
             >
@@ -1757,14 +1784,14 @@ function Settings() {
           </div>
 
           <div className="settings-group">
-            <label>
+            <label htmlFor="settings-approver-office">
               {isProjectCoordinatorRole(approverRole)
                 ? "Project"
                 : "Lead Executive Office"}
             </label>
             {isLeadExecutiveRole(approverRole) ? (
               <>
-                <select
+                <select id="settings-approver-office"
                   value={approverOffice}
                   onChange={(e) => setApproverOffice(e.target.value)}
                   disabled={!sector}
@@ -1786,7 +1813,7 @@ function Settings() {
               </>
             ) : isProjectCoordinatorRole(approverRole) ? (
               <>
-                <select
+                <select id="settings-approver-office"
                   value={approverOffice}
                   onChange={(e) => setApproverOffice(e.target.value)}
                   disabled={!sector}
@@ -1811,18 +1838,19 @@ function Settings() {
                   )}
               </>
             ) : (
-              <input value="Not required for this role" disabled readOnly />
+              <input id="settings-approver-office" value="Not required for this role" disabled readOnly />
             )}
           </div>
 
           <>
             <div className="settings-group">
-              <label>
+              <label htmlFor="settings-field">
                 {approverStructureType === "affiliate_structure"
                   ? "Director General Full Name"
                   : "Approver Full Name"}
               </label>
               <input
+                id="settings-field"
                 type="text"
                 value={approverName}
                 onChange={(e) => setApproverName(e.target.value)}
@@ -1830,8 +1858,9 @@ function Settings() {
             </div>
 
             <div className="settings-group">
-              <label>Email</label>
+              <label htmlFor="settings-email-3">Email</label>
               <input
+                id="settings-email-3"
                 type="email"
                 value={approverEmail}
                 onChange={(e) => setApproverEmail(e.target.value)}
@@ -1839,8 +1868,9 @@ function Settings() {
             </div>
 
             <div className="settings-group">
-              <label>Temporary Password</label>
+              <label htmlFor="settings-temporary-password">Temporary Password</label>
               <input
+                id="settings-temporary-password"
                 type="password"
                 value={approverPassword}
                 onChange={(e) => setApproverPassword(e.target.value)}
@@ -1858,8 +1888,9 @@ function Settings() {
         <h3>Workflow Approver List</h3>
 
         <div className="settings-table-filter">
-          <label>Filter by Structure</label>
+          <label htmlFor="settings-filter-by-structure">Filter by Structure</label>
           <select
+            id="settings-filter-by-structure"
             value={approverListFilter}
             onChange={(e) => setApproverListFilter(e.target.value)}
           >
@@ -1945,8 +1976,9 @@ function Settings() {
         <h3>Hierarchy View</h3>
 
         <div className="settings-table-filter">
-          <label>Filter by Structure</label>
+          <label htmlFor="settings-filter-by-structure-2">Filter by Structure</label>
           <select
+            id="settings-filter-by-structure-2"
             value={inheritanceFilter}
             onChange={(e) => setInheritanceFilter(e.target.value)}
           >
@@ -2104,8 +2136,9 @@ function Settings() {
 
             <div className="affiliate-edit-form">
               <div className="settings-group">
-                <label>Organization Name</label>
+                <label htmlFor="settings-organization-name-2">Organization Name</label>
                 <input
+                  id="settings-organization-name-2"
                   type="text"
                   className="ministry-input"
                   placeholder="Example: Ethiopian Agricultural Research Institute"
@@ -2120,8 +2153,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>General Director Name</label>
+                <label htmlFor="settings-general-director-name-2">General Director Name</label>
                 <input
+                  id="settings-general-director-name-2"
                   type="text"
                   className="ministry-input"
                   placeholder="Enter full name"
@@ -2136,8 +2170,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>Email</label>
+                <label htmlFor="settings-email-4">Email</label>
                 <input
+                  id="settings-email-4"
                   type="email"
                   className="ministry-input"
                   placeholder="name@example.gov.et"
@@ -2152,8 +2187,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>Phone</label>
+                <label htmlFor="settings-phone">Phone</label>
                 <input
+                  id="settings-phone"
                   type="text"
                   className="ministry-input"
                   placeholder="+251..."
@@ -2168,8 +2204,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>Reset General Director Password</label>
+                <label htmlFor="settings-reset-general-director-password">Reset General Director Password</label>
                 <input
+                  id="settings-reset-general-director-password"
                   type="password"
                   className="ministry-input"
                   placeholder="Leave blank to keep current password"
@@ -2222,8 +2259,9 @@ function Settings() {
 
             <div className="affiliate-edit-form">
               <div className="settings-group">
-                <label>Parent Structure</label>
+                <label htmlFor="settings-parent-structure-3">Parent Structure</label>
                 <select
+                  id="settings-parent-structure-3"
                   className="ministry-input"
                   value={editingProject.parent_structure_id || ""}
                   onChange={(e) =>
@@ -2249,8 +2287,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>Project Name</label>
+                <label htmlFor="settings-project-name-2">Project Name</label>
                 <input
+                  id="settings-project-name-2"
                   type="text"
                   className="ministry-input"
                   value={editingProject.project_name || ""}
@@ -2264,8 +2303,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>Project Coordinator Name</label>
+                <label htmlFor="settings-project-coordinator-name-2">Project Coordinator Name</label>
                 <input
+                  id="settings-project-coordinator-name-2"
                   type="text"
                   className="ministry-input"
                   value={editingProject.coordinator_name || ""}
@@ -2279,8 +2319,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>Email</label>
+                <label htmlFor="settings-email-5">Email</label>
                 <input
+                  id="settings-email-5"
                   type="email"
                   className="ministry-input"
                   value={editingProject.email || ""}
@@ -2294,8 +2335,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>Phone</label>
+                <label htmlFor="settings-phone-2">Phone</label>
                 <input
+                  id="settings-phone-2"
                   type="text"
                   className="ministry-input"
                   value={editingProject.phone || ""}
@@ -2309,8 +2351,9 @@ function Settings() {
               </div>
 
               <div className="settings-group">
-                <label>Reset Coordinator Password</label>
+                <label htmlFor="settings-reset-coordinator-password">Reset Coordinator Password</label>
                 <input
+                  id="settings-reset-coordinator-password"
                   type="password"
                   className="ministry-input"
                   placeholder="Leave blank to keep current password"
@@ -2348,8 +2391,9 @@ function Settings() {
             <h3>Edit Structure</h3>
 
             <div className="settings-group">
-              <label>Structure Name</label>
+              <label htmlFor="settings-structure-name-2">Structure Name</label>
               <input
+                id="settings-structure-name-2"
                 type="text"
                 className="ministry-input"
                 value={editingSector.name || ""}
@@ -2363,8 +2407,9 @@ function Settings() {
             </div>
 
             <div className="settings-group">
-              <label>Type</label>
+              <label htmlFor="settings-type-3">Type</label>
               <select
+                id="settings-type-3"
                 className="ministry-input"
                 value={editingSector.workflow_type || "sector_structure"}
                 onChange={(e) =>
@@ -2405,8 +2450,9 @@ function Settings() {
             <h3>Edit Lead Executive Office</h3>
 
             <div className="settings-group">
-              <label>Select Parent Structure</label>
+              <label htmlFor="settings-select-parent-structure">Select Parent Structure</label>
               <select
+                id="settings-select-parent-structure"
                 className="ministry-input"
                 value={editingExecutiveOffice.sector_id || ""}
                 onChange={(e) =>
@@ -2427,8 +2473,9 @@ function Settings() {
             </div>
 
             <div className="settings-group">
-              <label>Lead Executive Office Name</label>
+              <label htmlFor="settings-lead-executive-office-name-2">Lead Executive Office Name</label>
               <input
+                id="settings-lead-executive-office-name-2"
                 type="text"
                 className="ministry-input"
                 value={editingExecutiveOffice.name || ""}
@@ -2464,8 +2511,9 @@ function Settings() {
             <h3>Edit Workflow Approver</h3>
 
             <div className="settings-group">
-              <label>Role</label>
+              <label htmlFor="settings-role">Role</label>
               <select
+                id="settings-role"
                 className="ministry-input"
                 value={editingApprover.role || "state_minister"}
                 onChange={(e) =>
@@ -2486,12 +2534,12 @@ function Settings() {
             </div>
 
             <div className="settings-group">
-              <label>{getStructureLabelForApproverRole(editingApprover.role)}</label>
+              <label htmlFor="settings-edit-approver-structure">{getStructureLabelForApproverRole(editingApprover.role)}</label>
 
               {isStructureOwnerRole(editingApprover.role) ||
               isLeadExecutiveRole(editingApprover.role) ||
               isProjectCoordinatorRole(editingApprover.role) ? (
-                <select
+                <select id="settings-edit-approver-structure"
                   className="ministry-input"
                   value={editingApprover.sector || ""}
                   onChange={(e) =>
@@ -2519,7 +2567,7 @@ function Settings() {
                   ))}
                 </select>
               ) : (
-                <input
+                <input id="settings-edit-approver-structure"
                   type="text"
                   className="ministry-input"
                   value={editingApprover.sector || ""}
@@ -2535,8 +2583,9 @@ function Settings() {
 
             {isLeadExecutiveRole(editingApprover.role) && (
               <div className="settings-group">
-                <label>Lead Executive Office</label>
+                <label htmlFor="settings-lead-executive-office">Lead Executive Office</label>
                 <select
+                  id="settings-lead-executive-office"
                   className="ministry-input"
                   value={editingApprover.department || ""}
                   onChange={(e) =>
@@ -2561,8 +2610,9 @@ function Settings() {
 
             {isProjectCoordinatorRole(editingApprover.role) && (
               <div className="settings-group">
-                <label>Project</label>
+                <label htmlFor="settings-project">Project</label>
                 <select
+                  id="settings-project"
                   className="ministry-input"
                   value={editingApprover.department || ""}
                   onChange={(e) =>
@@ -2590,8 +2640,9 @@ function Settings() {
             )}
 
             <div className="settings-group">
-              <label>Approver Full Name</label>
+              <label htmlFor="settings-approver-full-name">Approver Full Name</label>
               <input
+                id="settings-approver-full-name"
                 type="text"
                 className="ministry-input"
                 value={editingApprover.full_name || ""}
@@ -2605,8 +2656,9 @@ function Settings() {
             </div>
 
             <div className="settings-group">
-              <label>Email</label>
+              <label htmlFor="settings-email-6">Email</label>
               <input
+                id="settings-email-6"
                 type="email"
                 className="ministry-input"
                 value={editingApprover.email || ""}

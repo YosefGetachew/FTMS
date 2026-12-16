@@ -2,7 +2,6 @@
   min-height: 100vh;
   display: grid;
   grid-template-columns: minmax(420px, 1.02fr) minmax(380px, 0.98fr);
-  background: #f5f8fb;
   color: #172033;
   font-family: var(--font-sans);
 }
@@ -12,9 +11,6 @@
   flex-direction: column;
   justify-content: center;
   padding: 42px 56px;
-  background:
-    linear-gradient(135deg, rgba(6, 78, 59, 0.96), rgba(15, 118, 110, 0.94)),
-    url("data:image/svg+xml,%3Csvg width='72' height='72' viewBox='0 0 72 72' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23ffffff' stroke-opacity='0.08'%3E%3Cpath d='M0 36h72M36 0v72'/%3E%3C/g%3E%3C/svg%3E");
   color: #fff;
 }
 

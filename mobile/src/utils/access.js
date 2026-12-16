@@ -1,6 +1,6 @@
 export const REPORT_ROLES = ['admin', 'super_admin', 'minister', 'office_head'];
 export const ADMIN_ROLES = ['admin', 'super_admin'];
-export const AUDIT_ROLES = ['admin', 'super_admin', 'protocol'];
+export const AUDIT_ROLES = ['admin', 'super_admin'];
 
 export function isTravelerRole(role) {
   return ['traveler', 'expert'].includes(role);

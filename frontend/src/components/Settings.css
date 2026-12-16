@@ -114,13 +114,6 @@
   transform: translateY(-1px);
 }
 
-.settings-simple-nav button.active {
-  border-color: #0f766e;
-  background: #ecfdf5;
-  color: #064e3b;
-  box-shadow: inset 3px 0 0 #0f766e, 0 8px 20px rgba(15, 118, 110, 0.12);
-}
-
 .settings-simple-nav strong,
 .settings-simple-nav span {
   display: block;

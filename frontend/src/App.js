@@ -1,5 +1,5 @@
 import './App.css';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import Login from './components/Login';
 import Register from './components/Register';
@@ -17,7 +17,10 @@ import AuditTrail from './components/AuditTrail';
 import PendingUsers from './components/PendingUsers';
 import TravelStatus from './components/TravelStatus';
 import ErrorBoundary from './components/ErrorBoundary';
+import NavIcon from './components/NavIcon';
+import { FeedbackHost } from './components/Feedback';
 import './global-polish.css';
+import './app-shell.css';
 
 const pageTitles = {
   dashboard: 'Dashboard',
@@ -43,45 +46,78 @@ const getStoredUser = () => {
 
 const adminRoles = ['admin', 'super_admin'];
 const reportRoles = [...adminRoles, 'office_head', 'minister'];
+const adminOnlyPages = ['pending-users', 'user-management', 'settings', 'audit-trail'];
 const protocolRestrictedPages = ['audit-trail', 'reset-password'];
 
-const getInitialPage = () => {
-  const storedUser = getStoredUser();
-
-  if (adminRoles.includes(storedUser?.role)) {
-    return 'dashboard';
-  }
-
-  if (reportRoles.includes(storedUser?.role)) {
-    return 'reports';
-  }
-
-  if (storedUser?.role === 'traveler') {
-    return 'submitted-requests';
-  }
-
+const getDefaultPage = (role) => {
+  if (adminRoles.includes(role)) return 'dashboard';
+  if (reportRoles.includes(role)) return 'reports';
+  if (role === 'traveler') return 'submitted-requests';
   return 'dashboard';
+};
+
+// Pages a role may open from the address bar. Mirrors what the sidebar shows;
+// the API still enforces the real permissions.
+const canOpenPage = (page, role) => {
+  if (!pageTitles[page]) return false;
+  if (adminOnlyPages.includes(page)) return adminRoles.includes(role);
+  if (page === 'reports') return reportRoles.includes(role);
+  return true;
+};
+
+const readPageFromHash = (role) => {
+  const page = decodeURIComponent(window.location.hash.replace(/^#\/?/, ''));
+  return canOpenPage(page, role) ? page : null;
 };
 
 function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(localStorage.getItem('token'));
-
-  const [activePage, setActivePage] = useState(getInitialPage);
-  const [isMobileWorkspace, setIsMobileWorkspace] = useState(false);
-  const [mobileWorkspaceOpen, setMobileWorkspaceOpen] = useState(false);
   const [user] = useState(getStoredUser);
+
+  const [activePage, setActivePage] = useState(
+    () => readPageFromHash(user?.role) || getDefaultPage(user?.role)
+  );
+  const [isMobile, setIsMobile] = useState(
+    () => window.matchMedia('(max-width: 900px)').matches
+  );
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const [activeAuthPage, setActiveAuthPage] = useState('login');
   const isAdminUser = adminRoles.includes(user?.role);
+
+  // Keep the open page in the URL so Back/Forward and refresh keep your place.
+  useEffect(() => {
+    if (!isLoggedIn) return;
+
+    const target = `#${activePage}`;
+
+    if (window.location.hash !== target) {
+      if (window.location.hash) {
+        window.location.hash = activePage;
+      } else {
+        window.history.replaceState(null, '', target);
+      }
+    }
+
+    document.title = `${pageTitles[activePage] || 'Workspace'} | FTMS`;
+  }, [activePage, isLoggedIn]);
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      const page = readPageFromHash(user?.role);
+      if (page) setActivePage(page);
+    };
+
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, [user?.role]);
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 900px)');
 
     const syncMobileState = () => {
-      setIsMobileWorkspace(query.matches);
-      if (!query.matches) {
-        setMobileWorkspaceOpen(false);
-      }
+      setIsMobile(query.matches);
+      if (!query.matches) setMenuOpen(false);
     };
 
     syncMobileState();
@@ -91,150 +127,71 @@ function App() {
   }, []);
 
   useEffect(() => {
-    document.body.classList.toggle(
-      'mobile-workspace-locked',
-      isMobileWorkspace && mobileWorkspaceOpen
-    );
+    document.body.classList.toggle('mobile-menu-locked', isMobile && menuOpen);
+    return () => document.body.classList.remove('mobile-menu-locked');
+  }, [isMobile, menuOpen]);
 
-    return () => document.body.classList.remove('mobile-workspace-locked');
-  }, [isMobileWorkspace, mobileWorkspaceOpen]);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [menuOpen]);
 
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    window.history.replaceState(null, '', window.location.pathname);
     window.location.reload();
   };
 
-  const openPage = (page) => {
+  const openPage = useCallback((page) => {
     setActivePage(page);
-
-    if (isMobileWorkspace) {
-      setMobileWorkspaceOpen(true);
-    }
-  };
-
-  const renderSafePage = () => (
-    <ErrorBoundary resetKey={activePage} onRecover={() => setActivePage('dashboard')}>
-      {renderPage()}
-    </ErrorBoundary>
-  );
-
-  const mobileNavItems = (isAdminUser
-    ? [
-        {
-          id: 'dashboard',
-          label: 'Home',
-          icon: 'DS',
-          show: true,
-        },
-        {
-          id: 'pending-users',
-          label: 'Pending',
-          icon: 'PU',
-          show: true,
-        },
-        {
-          id: 'submitted-requests',
-          label: 'Requests',
-          icon: 'RQ',
-          show: true,
-        },
-        {
-          id: 'user-management',
-          label: 'Users',
-          icon: 'UM',
-          show: true,
-        },
-        {
-          id: 'settings',
-          label: 'Settings',
-          icon: 'OS',
-          show: true,
-        },
-        {
-          id: 'reports',
-          label: 'Reports',
-          icon: 'RP',
-          show: true,
-        },
-        {
-          id: 'travel-status',
-          label: 'Status',
-          icon: 'ST',
-          show: true,
-        },
-        {
-          id: 'notifications',
-          label: 'Alerts',
-          icon: 'MS',
-          show: true,
-        },
-        {
-          id: 'audit-trail',
-          label: 'Audit',
-          icon: 'AT',
-          show: true,
-        },
-        {
-          id: 'reset-password',
-          label: 'Password',
-          icon: 'PW',
-          show: true,
-        },
-      ]
-    : [
-    {
-      id: 'dashboard',
-      label: 'Home',
-      icon: 'DS',
-      show: true,
-    },
-    {
-      id: 'travel-request',
-      label: 'New',
-      icon: 'NT',
-      show: user?.role !== 'minister' && user?.role !== 'pm_office',
-    },
-    {
-      id: 'submitted-requests',
-      label: 'Requests',
-      icon: 'RQ',
-      show: true,
-    },
-    {
-      id: 'travel-status',
-      label: 'Status',
-      icon: 'ST',
-      show: true,
-    },
-    {
-      id: reportRoles.includes(user?.role)
-        ? 'reports'
-        : 'notifications',
-      label: reportRoles.includes(user?.role)
-        ? 'Reports'
-        : 'Alerts',
-      icon: reportRoles.includes(user?.role)
-        ? 'RP'
-        : 'MS',
-      show: true,
-    },
-  ]).filter((item) => item.show);
+    setMenuOpen(false);
+    window.scrollTo({ top: 0 });
+  }, []);
 
   if (!isLoggedIn) {
-    if (activeAuthPage === 'register') {
-      return (
-        <Register setActiveAuthPage={setActiveAuthPage} />
-      );
-    }
-
     return (
-      <Login
-        setIsLoggedIn={setIsLoggedIn}
-        setActiveAuthPage={setActiveAuthPage}
-      />
+      <>
+        {activeAuthPage === 'register' ? (
+          <Register setActiveAuthPage={setActiveAuthPage} />
+        ) : (
+          <Login
+            setIsLoggedIn={setIsLoggedIn}
+            setActiveAuthPage={setActiveAuthPage}
+          />
+        )}
+        <FeedbackHost />
+      </>
     );
   }
+
+  const canCreateRequest = user?.role !== 'minister' && user?.role !== 'pm_office';
+  const canViewReports = reportRoles.includes(user?.role);
+
+  // Up to four direct items; everything else is under "More" (the sidebar drawer).
+  const mobileNavItems = (isAdminUser
+    ? [
+        { id: 'dashboard', label: 'Home' },
+        { id: 'submitted-requests', label: 'Requests' },
+        { id: 'pending-users', label: 'Pending' },
+        { id: 'reports', label: 'Reports' },
+      ]
+    : [
+        { id: 'dashboard', label: 'Home', show: user?.role !== 'traveler' },
+        { id: 'travel-request', label: 'New', show: canCreateRequest },
+        { id: 'submitted-requests', label: 'Requests' },
+        {
+          id: canViewReports ? 'reports' : 'travel-status',
+          label: canViewReports ? 'Reports' : 'Status',
+        },
+      ]
+  ).filter((item) => item.show !== false);
 
   const renderPage = () => {
     if (user?.role === 'protocol' && protocolRestrictedPages.includes(activePage)) {
@@ -244,113 +201,117 @@ function App() {
     switch (activePage) {
       case 'dashboard':
         return <DashboardStats setActivePage={openPage} />;
-
       case 'travel-request':
         return <RequestForm />;
-
       case 'submitted-requests':
         return <RequestTable />;
-
       case 'travel-status':
         return <TravelStatus />;
-
       case 'reports':
         return <Reports />;
-
       case 'audit-trail':
         return <AuditTrail />;
-
       case 'settings':
         return <Settings />;
-
       case 'user-management':
         return <UserManagement />;
-        
-     case 'pending-users':
-  return <PendingUsers />;
-
-
+      case 'pending-users':
+        return <PendingUsers />;
       case 'notifications':
         return <Notifications />;
-
       case 'reset-password':
         return <ResetPassword />;
-
       default:
-        return <DashboardStats setActivePage={setActivePage} />;
+        return <DashboardStats setActivePage={openPage} />;
     }
   };
 
+  const navigationHidden = isMobile && !menuOpen;
+
   return (
-    <div className="layout">
-      <Sidebar setActivePage={openPage} />
+    <div className={`layout ${isMobile ? 'is-mobile' : ''} ${menuOpen ? 'mobile-menu-open' : ''}`}>
+      <a
+        className="skip-link"
+        href="#main-content"
+        onClick={(event) => {
+          // Move focus without replacing the page name in the URL.
+          event.preventDefault();
+          document.getElementById('main-content')?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
 
-      <div className={`main-content ${isMobileWorkspace ? 'mobile-main-content' : ''}`}>
-        <Topbar handleLogout={handleLogout} />
-        {isMobileWorkspace ? (
-          <div className="mobile-workspace-home">
-            <span>Mobile Workspace</span>
-            <h1>FTMS</h1>
-            <p>Use the bottom navigation for the main daily actions.</p>
-
-            <div className="mobile-home-actions">
-              {mobileNavItems.map((item) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  onClick={() => openPage(item.id)}
-                >
-                  <strong>{item.icon}</strong>
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          renderSafePage()
-        )}
+      <div
+        id="app-navigation"
+        className="app-navigation"
+        aria-hidden={navigationHidden || undefined}
+        inert={navigationHidden || undefined}
+      >
+        <Sidebar
+          activePage={activePage}
+          setActivePage={openPage}
+          onNavigate={() => setMenuOpen(false)}
+        />
       </div>
 
-      {isMobileWorkspace && (
-        <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
+      {isMobile && menuOpen && (
+        <button
+          type="button"
+          className="mobile-menu-backdrop"
+          aria-label="Close menu"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+
+      <div className={`main-content ${isMobile ? 'mobile-main-content' : ''}`}>
+        <Topbar
+          handleLogout={handleLogout}
+          showMenuButton={isMobile}
+          menuOpen={menuOpen}
+          onToggleMenu={() => setMenuOpen((open) => !open)}
+        />
+
+        <main id="main-content" className="app-main" tabIndex={-1}>
+          <ErrorBoundary resetKey={activePage} onRecover={() => openPage('dashboard')}>
+            {renderPage()}
+          </ErrorBoundary>
+        </main>
+      </div>
+
+      {isMobile && (
+        <nav className="mobile-bottom-nav" aria-label="Quick navigation">
           {mobileNavItems.map((item) => (
             <button
               type="button"
               key={item.id}
               className={activePage === item.id ? 'active' : ''}
+              aria-current={activePage === item.id ? 'page' : undefined}
               onClick={() => openPage(item.id)}
             >
-              <span>{item.icon}</span>
+              <span className="mobile-nav-icon">
+                <NavIcon name={item.id} size={20} />
+              </span>
               <small>{item.label}</small>
             </button>
           ))}
+
+          <button
+            type="button"
+            className={menuOpen ? 'active' : ''}
+            aria-expanded={menuOpen}
+            aria-controls="app-navigation"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <span className="mobile-nav-icon">
+              <NavIcon name="more" size={20} />
+            </span>
+            <small>More</small>
+          </button>
         </nav>
       )}
 
-      {isMobileWorkspace && mobileWorkspaceOpen && (
-        <div className="mobile-workspace-overlay" role="dialog" aria-modal="true">
-          <div className="mobile-workspace-shell">
-            <div className="mobile-workspace-header">
-              <div>
-                <span>FTMS</span>
-                <strong>{pageTitles[activePage] || 'Workspace'}</strong>
-              </div>
-
-              <button
-                type="button"
-                className="mobile-workspace-close"
-                onClick={() => setMobileWorkspaceOpen(false)}
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="mobile-workspace-body">
-              {renderSafePage()}
-            </div>
-          </div>
-        </div>
-      )}
+      <FeedbackHost />
     </div>
   );
 }

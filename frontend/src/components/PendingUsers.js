@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import API from '../services/api';
+import { confirmDialog } from './Feedback';
 import './PendingUsers.css';
 
 const getCurrentUser = () => {
@@ -161,8 +162,9 @@ function PendingUsers() {
   };
 
   const rejectUser = async (id) => {
-    const confirmReject = window.confirm(
-      'Reject this account request? The user will not be able to sign in.'
+    const confirmReject = await confirmDialog(
+      'Reject this account request? The user will not be able to sign in.',
+      { danger: true, confirmLabel: 'Reject' }
     );
 
     if (!confirmReject) return;

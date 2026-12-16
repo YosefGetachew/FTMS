@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import API from "../services/api";
+import { notify, confirmDialog, promptDialog } from "./Feedback";
 import "./UserManagement.css";
 
 function UserManagement() {
@@ -325,22 +326,22 @@ function UserManagement() {
 
   const validateForm = () => {
     if (!formData.fullName.trim() || !formData.email.trim() || !formData.role) {
-      alert("Please complete required fields");
+      notify("Please complete required fields");
       return false;
     }
 
     if (!editingId && !formData.password.trim()) {
-      alert("Password is required for new officer");
+      notify("Password is required for new officer");
       return false;
     }
 
     if (!officerRoleValues.includes(formData.role)) {
-      alert("Only officer roles can be created here");
+      notify("Only officer roles can be created here");
       return false;
     }
 
     if (formData.accountGroup === "hierarchy" && !formData.sector.trim()) {
-      alert("Please select the parent structure");
+      notify("Please select the parent structure");
       return false;
     }
 
@@ -349,7 +350,7 @@ function UserManagement() {
       isLeadExecutiveRole(formData.role) &&
       !formData.department.trim()
     ) {
-      alert("Please select the Lead Executive Office");
+      notify("Please select the Lead Executive Office");
       return false;
     }
 
@@ -358,7 +359,7 @@ function UserManagement() {
       isProjectCoordinatorRole(formData.role) &&
       !formData.department.trim()
     ) {
-      alert("Please enter the Project / Coordinator Office");
+      notify("Please enter the Project / Coordinator Office");
       return false;
     }
 
@@ -432,7 +433,12 @@ function UserManagement() {
   };
 
   const handleResetPassword = async (id) => {
-    const newPassword = prompt("Enter new password");
+    const newPassword = await promptDialog("Enter a new password for this user", {
+      title: "Reset password",
+      confirmLabel: "Reset password",
+      inputType: "password",
+      required: true,
+    });
 
     if (!newPassword) return;
 
@@ -446,8 +452,9 @@ function UserManagement() {
   };
 
   const handleDelete = async (id) => {
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this user?"
+    const confirmDelete = await confirmDialog(
+      "Are you sure you want to delete this user?",
+      { danger: true, confirmLabel: "Delete" }
     );
 
     if (!confirmDelete) return;
@@ -703,8 +710,9 @@ function UserManagement() {
   const renderHierarchyFields = () => (
     <>
       <div className="settings-group">
-        <label>Structure Type *</label>
+        <label htmlFor="user-management-structure-type">Structure Type *</label>
         <select
+          id="user-management-structure-type"
           name="structureType"
           value={formData.structureType}
           onChange={handleChange}
@@ -718,8 +726,8 @@ function UserManagement() {
       </div>
 
       <div className="settings-group">
-        <label>{formatWorkflowType(formData.structureType)} *</label>
-        <select name="sector" value={formData.sector} onChange={handleChange}>
+        <label htmlFor="user-management-field">{formatWorkflowType(formData.structureType)} *</label>
+        <select id="user-management-field" name="sector" value={formData.sector} onChange={handleChange}>
           <option value="">Select {formatWorkflowType(formData.structureType)}</option>
           {getStructuresForWorkflowType(formData.structureType).map((item) => (
             <option key={item.id} value={item.name}>
@@ -730,8 +738,8 @@ function UserManagement() {
       </div>
 
       <div className="settings-group">
-        <label>Role *</label>
-        <select name="role" value={formData.role} onChange={handleChange}>
+        <label htmlFor="user-management-role">Role *</label>
+        <select id="user-management-role" name="role" value={formData.role} onChange={handleChange}>
           {getRolesForStructureType(formData.structureType).map((role) => (
             <option key={role.value} value={role.value}>
               {role.label}
@@ -741,13 +749,13 @@ function UserManagement() {
       </div>
 
       <div className="settings-group">
-        <label>
+        <label htmlFor="user-management-office">
           {isProjectCoordinatorRole(formData.role)
             ? "Project / Coordinator Office *"
             : "Lead Executive Office *"}
         </label>
         {isLeadExecutiveRole(formData.role) ? (
-          <select
+          <select id="user-management-office"
             name="department"
             value={formData.department}
             onChange={handleChange}
@@ -761,7 +769,7 @@ function UserManagement() {
             ))}
           </select>
         ) : isProjectCoordinatorRole(formData.role) ? (
-          <select
+          <select id="user-management-office"
             name="department"
             value={formData.department}
             onChange={handleChange}
@@ -775,7 +783,7 @@ function UserManagement() {
             ))}
           </select>
         ) : (
-          <input value="Not required for this role" disabled readOnly />
+          <input id="user-management-office" value="Not required for this role" disabled readOnly />
         )}
       </div>
     </>
@@ -924,8 +932,9 @@ function UserManagement() {
 
         <div className="workflow-approver-grid user-management-grid">
           <div className="settings-group">
-            <label>Full Name *</label>
+            <label htmlFor="user-management-full-name">Full Name *</label>
             <input
+              id="user-management-full-name"
               type="text"
               name="fullName"
               value={formData.fullName}
@@ -934,8 +943,9 @@ function UserManagement() {
           </div>
 
           <div className="settings-group">
-            <label>Email *</label>
+            <label htmlFor="user-management-email">Email *</label>
             <input
+              id="user-management-email"
               type="email"
               name="email"
               value={formData.email}
@@ -944,22 +954,23 @@ function UserManagement() {
           </div>
 
           <div className="settings-group">
-            <label>Temporary Password *</label>
+            <label htmlFor="user-management-temporary-password">Temporary Password *</label>
             {!editingId ? (
-              <input
+              <input id="user-management-temporary-password"
                 type="password"
                 name="password"
                 value={formData.password}
                 onChange={handleChange}
               />
             ) : (
-              <input value="Use Reset Password to change" disabled readOnly />
+              <input id="user-management-temporary-password" value="Use Reset Password to change" disabled readOnly />
             )}
           </div>
 
           <div className="settings-group">
-            <label>User Group *</label>
+            <label htmlFor="user-management-user-group">User Group *</label>
             <select
+              id="user-management-user-group"
               name="accountGroup"
               value={formData.accountGroup}
               onChange={handleChange}
@@ -973,8 +984,8 @@ function UserManagement() {
             renderHierarchyFields()
           ) : (
             <div className="settings-group">
-              <label>Role *</label>
-              <select name="role" value={formData.role} onChange={handleChange}>
+              <label htmlFor="user-management-role-2">Role *</label>
+              <select id="user-management-role-2" name="role" value={formData.role} onChange={handleChange}>
                 {systemRoles.map((role) => (
                   <option key={role.value} value={role.value}>
                     {role.label}
@@ -1180,8 +1191,9 @@ function UserManagement() {
 
             <div className="workflow-approver-grid user-management-grid">
               <div className="settings-group">
-                <label>Full Name *</label>
+                <label htmlFor="user-management-full-name-2">Full Name *</label>
                 <input
+                  id="user-management-full-name-2"
                   type="text"
                   name="fullName"
                   value={formData.fullName}
@@ -1190,8 +1202,9 @@ function UserManagement() {
               </div>
 
               <div className="settings-group">
-                <label>Email *</label>
+                <label htmlFor="user-management-email-2">Email *</label>
                 <input
+                  id="user-management-email-2"
                   type="email"
                   name="email"
                   value={formData.email}
@@ -1200,13 +1213,14 @@ function UserManagement() {
               </div>
 
               <div className="settings-group">
-                <label>Password</label>
-                <input value="Use Reset Password to change" disabled readOnly />
+                <label htmlFor="user-management-password">Password</label>
+                <input id="user-management-password" value="Use Reset Password to change" disabled readOnly />
               </div>
 
               <div className="settings-group">
-                <label>User Group *</label>
+                <label htmlFor="user-management-user-group-2">User Group *</label>
                 <select
+                  id="user-management-user-group-2"
                   name="accountGroup"
                   value={formData.accountGroup}
                   onChange={handleChange}
@@ -1220,8 +1234,9 @@ function UserManagement() {
                 renderHierarchyFields()
               ) : (
                 <div className="settings-group">
-                  <label>Role *</label>
+                  <label htmlFor="user-management-role-3">Role *</label>
                   <select
+                    id="user-management-role-3"
                     name="role"
                     value={formData.role}
                     onChange={handleChange}

@@ -1,115 +1,86 @@
 import ministryLogo from '../assets/ministry-logo.png';
+import NavIcon from './NavIcon';
 
-function Topbar({ handleLogout }) {
-  const user =
-    JSON.parse(
-      localStorage.getItem('user') || '{}'
-    );
+const roleLabels = {
+  pm_office: 'PM Office',
+  ceo: 'CEO',
+};
 
-  const formatRole = (role) => {
+const formatRole = (role) => {
+  if (!role) return '';
+  if (roleLabels[role]) return roleLabels[role];
 
-    const roles = {
+  return role
+    .replaceAll('_', ' ')
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+};
 
-      admin: 'Admin',
+const getInitials = (name) => {
+  if (!name) return '?';
 
-      traveler: 'Traveler',
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => word.charAt(0))
+    .join('')
+    .substring(0, 2)
+    .toUpperCase();
+};
 
-      state_minister:
-        'State Minister',
+function Topbar({ handleLogout, showMenuButton = false, menuOpen = false, onToggleMenu }) {
+  let user = {};
 
-      protocol: 'Protocol',
-
-      pm_office: 'PM Office',
-
-      director_general: 'Director General',
-
-      office_head:
-        'Office Head',
-
-      minister: 'Minister',
-
-    };
-
-    return roles[role] || role;
-  };
-
-  const getInitials = (name) => {
-
-    if (!name) return '?';
-
-    return name
-      .split(' ')
-      .map((word) =>
-        word.charAt(0)
-      )
-      .join('')
-      .substring(0, 2)
-      .toUpperCase();
-  };
+  try {
+    user = JSON.parse(localStorage.getItem('user') || '{}');
+  } catch (_error) {
+    user = {};
+  }
 
   return (
-
-    <div className="topbar">
-
-
+    <header className="topbar">
       <div className="topbar-left">
+        {showMenuButton && (
+          <button
+            type="button"
+            className="topbar-menu-btn"
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={menuOpen}
+            aria-controls="app-navigation"
+            onClick={onToggleMenu}
+          >
+            <NavIcon name={menuOpen ? 'close' : 'menu'} size={20} />
+          </button>
+        )}
 
         <div className="topbar-logo-tile" aria-hidden="true">
           <img src={ministryLogo} alt="" />
         </div>
 
         <div className="topbar-title-block">
-
-          <div className="system-title">
-            MoA Foreign Travel Management System
-          </div>
-
+          <div className="system-title">MoA Foreign Travel Management System</div>
           <div className="system-subtitle">
             Ministry of Agriculture Foreign Travel Registration Platform
           </div>
-
         </div>
-
       </div>
 
       <div className="topbar-right">
-
         <div className="user-profile">
-
-          <div className="user-avatar">
-
-            {getInitials(
-              user?.fullName
-            )}
-
+          <div className="user-avatar" aria-hidden="true">
+            {getInitials(user?.fullName)}
           </div>
 
           <div className="user-details">
-
-            <div className="user-name">
-              {user?.fullName}
-            </div>
-
-            <div className="user-role">
-              {formatRole(
-                user?.role
-              )}
-            </div>
-
+            <div className="user-name">{user?.fullName}</div>
+            <div className="user-role">{formatRole(user?.role)}</div>
           </div>
-
         </div>
 
-        <button
-          className="logout-btn"
-          onClick={handleLogout}
-        >
+        <button type="button" className="logout-btn" onClick={handleLogout}>
           Logout
         </button>
-
       </div>
-
-    </div>
+    </header>
   );
 }
 
