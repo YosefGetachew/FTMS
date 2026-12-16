@@ -1,211 +1,162 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-
 import {
-  BarChart,
   Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  ResponsiveContainer,
+  BarChart,
   CartesianGrid,
   Cell,
   LabelList,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
 
 import API from "../services/api";
+import "./DashboardStats.css";
 
-const formatRole = (value) => {
-  if (!value) return "User";
-
-  const labels = {
-    director_general: "Director General",
-    pm_office: "PM Office",
-  };
-
-  if (labels[value]) return labels[value];
-
-  return value
-    .replaceAll("_", " ")
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+const ROLE_LABELS = {
+  admin: "Administrator",
+  super_admin: "System Administrator",
+  chief_executive_officer: "CEO",
+  ceo: "CEO",
+  director_general: "Director General",
+  lead_executive_officer: "Lead Executive Officer",
+  lead_executive: "Lead Executive Officer",
+  office_head: "Office Head",
+  pm_office: "PM Office",
+  project_coordinator: "Project Coordinator",
+  state_minister: "State Minister",
 };
 
-const getDashboardScope = (user) => {
-  const role = user?.role || "";
-  const sector = user?.sector || "";
-  const department = user?.department || "";
+const STATUS_COLORS = {
+  approved: "#169c55",
+  pending: "#e78b00",
+  rejected: "#d94d62",
+  amended: "#5f6f89",
+};
 
-  if (["admin", "super_admin"].includes(role)) {
-    return "All ministry requests and workflow queues";
+const BAR_COLORS = ["#0f766e", "#1769e0", "#e68a00", "#a645c7", "#e34b74"];
+
+const getRoleLabel = (role) =>
+  ROLE_LABELS[role] ||
+  String(role || "Traveler")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+const getScopeLabel = (user) => {
+  if (["admin", "super_admin"].includes(user?.role)) {
+    return "Ministry-wide travel activity";
   }
 
-  if (role === "minister") {
-    return "Final ministerial review and approved travel oversight";
-  }
+  if (user?.role === "protocol") return "Protocol clearance and follow-up";
+  if (user?.role === "pm_office") return "PM Office travel decisions";
+  if (user?.role === "minister") return "Ministerial decision overview";
+  if (user?.role === "office_head") return "Office Head review overview";
+  if (user?.sector) return user.sector;
 
-  if (role === "director_general") {
-    return sector ? `${sector} affiliate institute review workload` : "Affiliate institute review workload";
-  }
-
-  if (role === "office_head") {
-    return "Office Head clearance and final review workload";
-  }
-
-  if (role === "protocol") {
-    return "Clear protocol reviews, remind decision makers, and submit approved requests to PM Office.";
-  }
-
-  if (role === "pm_office") {
-    return "PM Office requests submitted by Protocol";
-  }
-
-  if (role === "state_minister") {
-    return sector ? `${sector} sector review workload` : "Assigned sector review workload";
-  }
-
-  if (role === "chief_executive_officer" || role === "ceo") {
-    return sector ? `${sector} CEO structure workload` : "CEO structure review workload";
-  }
-
-  if (role === "lead_executive_officer" || role === "lead_executive") {
-    return department
-      ? `${department} lead executive office workload`
-      : "Assigned lead executive office workload";
-  }
-
-  if (role === "project_coordinator") {
-    return department
-      ? `${department} project coordinator workload`
-      : "Assigned project coordinator workload";
-  }
-
-  return "Your available travel request workspace";
+  return "Your travel workspace";
 };
 
 function DashboardStats({ setActivePage }) {
-  const user = JSON.parse(localStorage.getItem("user") || "{}");
-  const role = user?.role || "";
-  const canOpenReports = ["admin", "super_admin", "office_head", "minister"].includes(role);
+  const user = useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem("user") || "{}");
+    } catch (_error) {
+      return {};
+    }
+  }, []);
 
+  const role = user?.role || "traveler";
+  const canOpenReports = ["admin", "super_admin", "office_head", "minister"].includes(role);
   const [stats, setStats] = useState({
     totalRequests: 0,
     approvedRequests: 0,
     pendingRequests: 0,
     rejectedRequests: 0,
-    requestTypeCounts: {
-      projectStaff: 0,
-      advisor: 0,
-      leadExecutiveStaff: 0,
-      affiliateInstitute: 0,
-    },
+    requestTypeCounts: {},
   });
-  const [currentlyAbroadCount, setCurrentlyAbroadCount] = useState(0);
-  const [chartData, setChartData] = useState([]);
+  const [monthlyRows, setMonthlyRows] = useState([]);
+  const [sectorRows, setSectorRows] = useState([]);
+  const [abroadCount, setAbroadCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [lastUpdated, setLastUpdated] = useState(null);
 
-  const normalizeSectorData = useCallback((data) => {
-    return (data || [])
-      .map((item) => ({
-        ...item,
-        sector: item.sector || "Unassigned",
-        pending_count: Number(item.pending_count || 0),
-      }))
-      .sort((a, b) => b.pending_count - a.pending_count);
-  }, []);
-
   const fetchDashboardData = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
     try {
-      setLoading(true);
-      setError("");
+      const [statsResponse, sectorResponse, monthlyResponse, abroadResponse] =
+        await Promise.all([
+          API.get(`/stats?role=${role}`),
+          API.get(`/dashboard/pending-by-sector?role=${role}&id=${user?.id || ""}`),
+          API.get("/reports/monthly-requests").catch(() => ({ data: [] })),
+          API.get("/reports/currently-abroad").catch(() => ({ data: { total: 0 } })),
+        ]);
 
-      const [statsResponse, chartResponse, abroadResponse] = await Promise.all([
-        API.get(`/stats?role=${role}`),
-        API.get(`/dashboard/pending-by-sector?role=${role}&id=${user.id}`),
-        API.get('/reports/currently-abroad').catch(() => ({ data: { total: 0 } })),
-      ]);
-
-      setStats({
-        totalRequests: statsResponse.data.totalRequests || 0,
-        approvedRequests: statsResponse.data.approvedRequests || 0,
-        pendingRequests: statsResponse.data.pendingRequests || 0,
-        rejectedRequests: statsResponse.data.rejectedRequests || 0,
-        requestTypeCounts: statsResponse.data.requestTypeCounts || {
-          projectStaff: 0,
-          advisor: 0,
-          leadExecutiveStaff: 0,
-          affiliateInstitute: 0,
-        },
-      });
-
-      setCurrentlyAbroadCount(Number(abroadResponse.data?.total || 0));
-      setChartData(normalizeSectorData(chartResponse.data || []));
+      setStats((current) => ({ ...current, ...(statsResponse.data || {}) }));
+      setSectorRows(
+        (sectorResponse.data || [])
+          .map((item) => ({
+            sector: item.sector || "Unassigned",
+            pending_count: Number(item.pending_count || 0),
+          }))
+          .sort((first, second) => second.pending_count - first.pending_count)
+      );
+      setMonthlyRows(monthlyResponse.data || []);
+      setAbroadCount(Number(abroadResponse.data?.total || 0));
       setLastUpdated(new Date());
-    } catch (err) {
-      console.error(err);
-      setError(err?.response?.data?.error || "Unable to load dashboard analytics.");
+    } catch (requestError) {
+      setError(
+        requestError?.response?.data?.error ||
+          "Unable to load the travel dashboard. Please refresh and try again."
+      );
     } finally {
       setLoading(false);
     }
-  }, [normalizeSectorData, user.id, role]);
+  }, [role, user?.id]);
 
   useEffect(() => {
     fetchDashboardData();
   }, [fetchDashboardData]);
 
-  const analytics = useMemo(() => {
-    const total = Number(stats.totalRequests || 0);
+  const dashboardData = useMemo(() => {
     const approved = Number(stats.approvedRequests || 0);
     const pending = Number(stats.pendingRequests || 0);
     const rejected = Number(stats.rejectedRequests || 0);
+    const total = Number(stats.totalRequests || approved + pending + rejected);
     const completed = approved + rejected;
     const approvalRate = completed ? Math.round((approved / completed) * 100) : 0;
-    const rejectionRate = completed ? Math.round((rejected / completed) * 100) : 0;
     const pendingShare = total ? Math.round((pending / total) * 100) : 0;
-    const completedShare = total ? Math.round((completed / total) * 100) : 0;
-    const topPendingSector = chartData[0] || null;
-    const pendingSectorTotal = chartData.reduce(
-      (sum, item) => sum + item.pending_count,
-      0
-    );
-    const concentration =
-      topPendingSector && pendingSectorTotal
-        ? Math.round((topPendingSector.pending_count / pendingSectorTotal) * 100)
-        : 0;
+    const travelerTypes = stats.requestTypeCounts || {};
 
     return {
       total,
       approved,
       pending,
       rejected,
-      completed,
       approvalRate,
-      rejectionRate,
       pendingShare,
-      completedShare,
-      topPendingSector,
-      pendingSectorTotal,
-      concentration,
-      requestTypeCounts: {
-        projectStaff: Number(stats.requestTypeCounts?.projectStaff || 0),
-        advisor: Number(stats.requestTypeCounts?.advisor || 0),
-        leadExecutiveStaff: Number(stats.requestTypeCounts?.leadExecutiveStaff || 0),
-        affiliateInstitute: Number(stats.requestTypeCounts?.affiliateInstitute || 0),
-      },
+      statusChart: [
+        { name: "Approved", key: "approved", value: approved },
+        { name: "Pending", key: "pending", value: pending },
+        { name: "Rejected", key: "rejected", value: rejected },
+      ].filter((item) => item.value > 0),
+      travelerTypes: [
+        { label: "Project staff", value: Number(travelerTypes.projectStaff || 0) },
+        { label: "Advisors", value: Number(travelerTypes.advisor || 0) },
+        { label: "Lead executive staff", value: Number(travelerTypes.leadExecutiveStaff || 0) },
+        { label: "Affiliate institute", value: Number(travelerTypes.affiliateInstitute || 0) },
+      ],
     };
-  }, [chartData, stats]);
+  }, [stats]);
 
-  const dashboardContext = useMemo(
-    () => ({
-      roleLabel: formatRole(role),
-      scope: getDashboardScope(user),
-      structure: user?.sector || "Not assigned",
-      office: user?.department || "Not assigned",
-    }),
-    [role, user]
-  );
-
-  const goToSubmittedRequests = (filter = null) => {
+  const goToRequests = (filter) => {
     if (!setActivePage) return;
 
     if (filter) {
@@ -217,474 +168,324 @@ function DashboardStats({ setActivePage }) {
     setActivePage("submitted-requests");
   };
 
-  const canOpenQueue = Boolean(setActivePage);
-
-  const handleMetricKeyDown = (event, onClick) => {
-    if (!onClick) return;
-
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onClick();
-    }
-  };
-
-  const kpis = [
+  const metricCards = [
     {
-      label: "Total Requests",
-      value: analytics.total,
-      detail: "All travel requests",
-      tone: "blue",
-      meter: 100,
-      onClick: canOpenQueue
-        ? () => goToSubmittedRequests({ scope: "all", label: "Total Requests" })
-        : null,
-    },
-    {
-      label: "Approved",
-      value: analytics.approved,
-      detail: `${analytics.approvalRate}% approval rate`,
-      tone: "green",
-      meter: analytics.approvalRate,
-      onClick: canOpenQueue
-        ? () => goToSubmittedRequests({ scope: "historical", status: "approved", label: "Approved Requests" })
-        : null,
-    },
-    {
-      label: "Pending",
-      value: analytics.pending,
-      detail: "Still waiting",
-      tone: "amber",
-      meter: analytics.pendingShare,
-      onClick: canOpenQueue
-        ? () => goToSubmittedRequests({ scope: "active", status: "pending", label: "Pending Requests" })
-        : null,
-    },
-    {
-      label: "Rejected",
-      value: analytics.rejected,
-      detail: `${analytics.rejectionRate}% rejection rate`,
-      tone: "rose",
-      meter: analytics.rejectionRate,
-      onClick: canOpenQueue
-        ? () => goToSubmittedRequests({ scope: "historical", status: "rejected", label: "Rejected Requests" })
-        : null,
-    },
-  ];
-
-  const structureCounts = [
-    {
-      label: "Project Staff",
-      value: analytics.requestTypeCounts.projectStaff,
-      detail: "Project-based requests",
-      tone: "blue",
-      meter: analytics.total
-        ? Math.round((analytics.requestTypeCounts.projectStaff / analytics.total) * 100)
-        : 0,
-      onClick: canOpenQueue
-        ? () => goToSubmittedRequests({ scope: "all", travelerCategory: "project", label: "Project Staff Requests" })
-        : null,
-    },
-    {
-      label: "Advisors",
-      value: analytics.requestTypeCounts.advisor,
-      detail: "Advisor requests",
-      tone: "green",
-      meter: analytics.total
-        ? Math.round((analytics.requestTypeCounts.advisor / analytics.total) * 100)
-        : 0,
-      onClick: canOpenQueue
-        ? () => goToSubmittedRequests({ scope: "all", travelerCategory: "advisor", label: "Advisor Requests" })
-        : null,
-    },
-    {
-      label: "Staff under Lead Executive",
-      value: analytics.requestTypeCounts.leadExecutiveStaff,
-      detail: "Regular MoA staff",
-      tone: "amber",
-      meter: analytics.total
-        ? Math.round((analytics.requestTypeCounts.leadExecutiveStaff / analytics.total) * 100)
-        : 0,
-      onClick: canOpenQueue
-        ? () => goToSubmittedRequests({ scope: "all", travelerCategory: "lead_executive_staff", label: "Staff under Lead Executive Requests" })
-        : null,
-    },
-    {
-      label: "Affiliate Institute",
-      value: analytics.requestTypeCounts.affiliateInstitute,
-      detail: "Affiliate requests",
-      tone: "rose",
-      meter: analytics.total
-        ? Math.round((analytics.requestTypeCounts.affiliateInstitute / analytics.total) * 100)
-        : 0,
-      onClick: canOpenQueue
-        ? () => goToSubmittedRequests({ scope: "all", travelerCategory: "affiliate_institution", label: "Affiliate Institute Requests" })
-        : null,
-    },
-  ];
-
-  const actionCards = [
-    {
-      title: role === "protocol" ? "Open active requested travel" : "Review requests",
-      detail:
-        role === "protocol"
-          ? "Clear protocol items or remind decision makers."
-          : "Open the travel requests waiting for action.",
-      action: "Open",
+      label: "Total Travel Requests",
+      value: dashboardData.total,
+      detail: "All registered requests",
       tone: "teal",
-      onClick: () => goToSubmittedRequests(),
-      show: role !== "traveler",
+      onClick: () => goToRequests({ scope: "all", label: "All Travel Requests" }),
     },
     {
-      title: "Create request",
-      detail: "Start a new foreign travel request.",
-      action: "New",
+      label: "Approved Travel",
+      value: dashboardData.approved,
+      detail: `${dashboardData.approvalRate}% of decided requests`,
       tone: "green",
-      onClick: () => setActivePage && setActivePage("travel-request"),
-      show: role !== "minister",
+      onClick: () =>
+        goToRequests({ scope: "historical", status: "approved", label: "Approved Travel" }),
     },
     {
-      title: "View reports",
-      detail: "See travel summaries and trends.",
-      action: "Reports",
-      tone: "blue",
-      onClick: () => setActivePage && setActivePage("reports"),
-      show: canOpenReports,
-    },
-  ].filter((item) => item.show);
-
-  const recommendedAction = useMemo(() => {
-    if (role === "protocol" && analytics.pending > 0) {
-      return {
-        label: "Next step",
-        title: "Open active requested travel",
-        detail: `${analytics.pending} request(s) need protocol action or reminder follow-up.`,
-      };
-    }
-
-    if (analytics.pending > 0 && role !== "traveler") {
-      return {
-        label: "Next step",
-        title: "Review pending requests",
-        detail: `${analytics.pending} request(s) are waiting for a decision.`,
-      };
-    }
-
-    if (role !== "minister") {
-      return {
-        label: "Next step",
-        title: "Create or track travel",
-        detail: "Start a request or check existing travel progress.",
-      };
-    }
-
-    return {
-      label: "Next step",
-      title: "Review reports",
-      detail: "Open reports for ministry travel visibility.",
-    };
-  }, [analytics.pending, role]);
-
-  const lastUpdatedLabel = lastUpdated
-    ? lastUpdated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : "Not refreshed yet";
-
-  const chartColors = ["#1d4ed8", "#15803d", "#b45309", "#7c3aed", "#0369a1"];
-
-  const intelligenceItems = [
-    {
-      label: role === "protocol" ? "Active Requested Travel" : "Requests Needing Action",
-      value: loading ? "-" : analytics.pending,
-      helper:
-        role === "protocol"
-          ? "Clear, submit, or send reminders"
-          : analytics.pending > 0
-          ? "Waiting for decision"
-          : "Nothing waiting",
+      label: "Pending Decisions",
+      value: dashboardData.pending,
+      detail: "Requests still in workflow",
+      tone: "amber",
+      onClick: () =>
+        goToRequests({ scope: "active", status: "pending", label: "Pending Decisions" }),
     },
     {
-      label: "Completion Rate",
-      value: loading ? "-" : `${analytics.completedShare}%`,
-      helper: `${analytics.completed} of ${analytics.total} finished`,
+      label: "Rejected Requests",
+      value: dashboardData.rejected,
+      detail: "Requests not approved",
+      tone: "rose",
+      onClick: () =>
+        goToRequests({ scope: "historical", status: "rejected", label: "Rejected Requests" }),
     },
     {
       label: "Staff Currently Abroad",
-      value: loading ? "-" : currentlyAbroadCount,
-      helper: "Approved and traveling now",
-    },
-    {
-      label: "Your Role",
-      value: dashboardContext.roleLabel,
-      helper: dashboardContext.structure,
+      value: abroadCount,
+      detail: "Approved staff within travel dates",
+      tone: "blue",
+      onClick: () => setActivePage?.(canOpenReports ? "reports" : "travel-status"),
     },
   ];
 
-  const renderMetricCard = (item) => {
-    const clickable = Boolean(item.onClick);
-    const meterValue = Math.max(0, Math.min(100, Number(item.meter || 0)));
+  const actionItems = [
+    {
+      label: role === "traveler" ? "My travel requests" : "Review travel requests",
+      detail:
+        role === "traveler"
+          ? "View submitted requests and saved drafts."
+          : `${dashboardData.pending} request(s) are waiting in workflow.`,
+      action: "Open requests",
+      onClick: () => goToRequests(),
+    },
+    {
+      label: "New travel request",
+      detail: "Register a planned foreign travel request.",
+      action: "Create request",
+      onClick: () => setActivePage?.("travel-request"),
+      hidden: ["minister", "pm_office"].includes(role),
+    },
+    {
+      label: "Travel reports",
+      detail: "Review status, trends, and staff abroad.",
+      action: "View reports",
+      onClick: () => setActivePage?.("reports"),
+      hidden: !canOpenReports,
+    },
+  ].filter((item) => !item.hidden);
 
-    return (
-      <div
-        key={item.label}
-        className={`dashboard-kpi-card ${item.tone} ${clickable ? "interactive" : ""}`}
-        role={clickable ? "button" : undefined}
-        tabIndex={clickable ? 0 : undefined}
-        onClick={clickable ? item.onClick : undefined}
-        onKeyDown={(event) => handleMetricKeyDown(event, item.onClick)}
-        title={clickable ? "Open related view" : undefined}
-      >
-        <div className="dashboard-kpi-topline">
-          <span>{item.label}</span>
-          {clickable && <em>Open</em>}
-        </div>
-        <div className="dashboard-kpi-main">
-          <strong>{loading ? "-" : item.value}</strong>
-          <small>{item.detail}</small>
-        </div>
-        <div className="dashboard-kpi-meter" aria-hidden="true">
-          <i style={{ width: `${meterValue}%` }} />
-        </div>
-      </div>
-    );
-  };
+  const updatedAt = lastUpdated
+    ? lastUpdated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : "Not refreshed";
 
   return (
-    <div className="dashboard-page">
-      <div className="dashboard-header">
+    <main className="dashboard-v2">
+      <header className="dashboard-v2-header">
         <div>
-          <span className="dashboard-eyebrow">Overview</span>
-          <h2>{dashboardContext.roleLabel} Workspace</h2>
-          <p>
-            {dashboardContext.scope}
-          </p>
+          <span className="dashboard-v2-eyebrow">Travel operations</span>
+          <h1>Foreign Travel Dashboard</h1>
+          <p>{getScopeLabel(user)}</p>
         </div>
 
-        <button
-          type="button"
-          className="dashboard-refresh-btn"
-          onClick={fetchDashboardData}
-          disabled={loading}
-        >
-          {loading ? "Refreshing..." : "Refresh"}
-        </button>
-      </div>
+        <div className="dashboard-v2-header-actions">
+          <span className="dashboard-v2-role">{getRoleLabel(role)}</span>
+          <button type="button" onClick={fetchDashboardData} disabled={loading}>
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+        </div>
+      </header>
 
       {error && <div className="notice-error">{error}</div>}
 
-      <div className={`dashboard-smart-panel role-${role || "user"}`}>
-        <div className="dashboard-smart-main">
-          <span>{recommendedAction.label}</span>
-          <h3>{recommendedAction.title}</h3>
-          <p>{recommendedAction.detail}</p>
-          <small>Last updated: {lastUpdatedLabel}</small>
+      <section className="dashboard-v2-command" aria-label="Current travel workload">
+        <div>
+          <span>Decision focus</span>
+          <strong>
+            {dashboardData.pending > 0
+              ? `${dashboardData.pending} request(s) need a decision`
+              : "No travel request is waiting for a decision"}
+          </strong>
+          <small>Data refreshed at {updatedAt}</small>
         </div>
 
-        <div className="dashboard-smart-metrics">
-          {intelligenceItems.map((item) => (
-            <div key={item.label}>
-              <span>{item.label}</span>
-              <strong title={item.value}>{item.value}</strong>
-              <small title={item.helper}>{item.helper}</small>
-            </div>
-          ))}
+        <div className="dashboard-v2-command-stats">
+          <span>
+            <strong>{dashboardData.approvalRate}%</strong>
+            Approval rate
+          </span>
+          <span>
+            <strong>{dashboardData.pendingShare}%</strong>
+            Pending share
+          </span>
+          <span>
+            <strong>{sectorRows.length}</strong>
+            Sectors active
+          </span>
         </div>
 
-        {actionCards.length > 0 && (
-          <div className="dashboard-smart-actions">
-            {actionCards.map((item) => (
-              <button
-                type="button"
-                key={item.title}
-                className={`dashboard-action-tile ${item.tone}`}
-                onClick={item.onClick}
-              >
-                <span>{item.action}</span>
-                <strong>{item.title}</strong>
-                <small>{item.detail}</small>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+        <button type="button" onClick={() => goToRequests({ scope: "active", status: "pending" })}>
+          Review pending travel
+        </button>
+      </section>
 
-      <div className="dashboard-kpi-grid">
-        {kpis.map(renderMetricCard)}
-      </div>
+      <section className="dashboard-v2-kpis" aria-label="Travel summary">
+        {metricCards.map((item) => (
+          <button
+            type="button"
+            className={`dashboard-v2-kpi ${item.tone}`}
+            key={item.label}
+            onClick={item.onClick}
+          >
+            <span>{item.label}</span>
+            <strong>{loading ? "-" : item.value}</strong>
+            <small>{item.detail}</small>
+            <i aria-hidden="true" />
+          </button>
+        ))}
+      </section>
 
-      <div className="dashboard-panel" style={{ marginBottom: "24px" }}>
-        <div className="dashboard-panel-header">
-          <div>
-            <h3>Requests by Traveler Type</h3>
-            <p>Quick count of where requests came from.</p>
-          </div>
-        </div>
-
-        <div className="dashboard-structure-strip">
-          {structureCounts.map((item) => {
-            const clickable = Boolean(item.onClick);
-            const meterValue = Math.max(0, Math.min(100, Number(item.meter || 0)));
-
-            return (
-              <button
-                type="button"
-                key={item.label}
-                className={`dashboard-structure-chip ${item.tone}`}
-                onClick={clickable ? item.onClick : undefined}
-                disabled={!clickable}
-                title={clickable ? "Open related requests" : undefined}
-              >
-                <span>{item.label}</span>
-                <strong>{loading ? "-" : item.value}</strong>
-                <small>{item.detail}</small>
-                <i aria-hidden="true">
-                  <b style={{ width: `${meterValue}%` }} />
-                </i>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="dashboard-analytics-grid">
-        <div className="dashboard-panel dashboard-chart-panel">
-          <div className="dashboard-panel-header">
+      <section className="dashboard-v2-grid">
+        <article className="dashboard-v2-panel dashboard-v2-status-panel">
+          <div className="dashboard-v2-panel-heading">
             <div>
-              <h3>Pending by Sector</h3>
-              <p>Where requests are waiting now.</p>
+              <h2>Travel Request Status</h2>
+              <p>Current workload by final decision.</p>
             </div>
-
-            {analytics.pendingSectorTotal > 0 && (
-              <span className="dashboard-chip">
-                {analytics.pendingSectorTotal} pending
-              </span>
-            )}
+            <span>{dashboardData.total} total</span>
           </div>
 
           {loading ? (
-            <div className="dashboard-empty">Loading workload chart...</div>
-          ) : chartData.length === 0 ? (
-            <div className="dashboard-empty">No pending workload found.</div>
+            <div className="dashboard-v2-empty">Loading status summary...</div>
+          ) : dashboardData.statusChart.length === 0 ? (
+            <div className="dashboard-v2-empty">No travel request data is available yet.</div>
           ) : (
-            <ResponsiveContainer width="100%" height={330}>
-              <BarChart data={chartData} margin={{ top: 18, right: 12, left: 0, bottom: 12 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+            <div className="dashboard-v2-donut-layout">
+              <ResponsiveContainer width="100%" height={250}>
+                <PieChart>
+                  <Pie
+                    data={dashboardData.statusChart}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius="58%"
+                    outerRadius="83%"
+                    paddingAngle={3}
+                    stroke="none"
+                  >
+                    {dashboardData.statusChart.map((item) => (
+                      <Cell key={item.key} fill={STATUS_COLORS[item.key]} />
+                    ))}
+                  </Pie>
+                  <Tooltip formatter={(value) => [value, "Requests"]} />
+                </PieChart>
+              </ResponsiveContainer>
 
-                <XAxis
+              <div className="dashboard-v2-donut-center" aria-hidden="true">
+                <strong>{dashboardData.total}</strong>
+                <span>Requests</span>
+              </div>
+
+              <div className="dashboard-v2-status-list">
+                {dashboardData.statusChart.map((item) => (
+                  <button
+                    type="button"
+                    key={item.key}
+                    onClick={() =>
+                      goToRequests({
+                        scope: item.key === "pending" ? "active" : "historical",
+                        status: item.key,
+                        label: `${item.name} Travel Requests`,
+                      })
+                    }
+                  >
+                    <i style={{ backgroundColor: STATUS_COLORS[item.key] }} />
+                    <span>{item.name}</span>
+                    <strong>{item.value}</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </article>
+
+        <article className="dashboard-v2-panel dashboard-v2-trend-panel">
+          <div className="dashboard-v2-panel-heading">
+            <div>
+              <h2>Approved Travel Trend</h2>
+              <p>Approved foreign travel by start month.</p>
+            </div>
+            <span>Monthly</span>
+          </div>
+
+          {loading ? (
+            <div className="dashboard-v2-empty">Loading travel trend...</div>
+          ) : monthlyRows.length === 0 ? (
+            <div className="dashboard-v2-empty">No approved travel trend is available yet.</div>
+          ) : (
+            <ResponsiveContainer width="100%" height={280}>
+              <LineChart data={monthlyRows} margin={{ top: 18, right: 16, left: -22, bottom: 4 }}>
+                <CartesianGrid vertical={false} stroke="#e2e8f0" strokeDasharray="3 3" />
+                <XAxis dataKey="month" tick={{ fontSize: 12, fill: "#526275" }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: "#526275" }} />
+                <Tooltip formatter={(value) => [value, "Approved travel"]} />
+                <Line
+                  type="monotone"
+                  dataKey="total"
+                  name="Approved travel"
+                  stroke="#1769e0"
+                  strokeWidth={3}
+                  dot={{ r: 4, fill: "#ffffff", stroke: "#1769e0", strokeWidth: 3 }}
+                  activeDot={{ r: 6 }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </article>
+
+        <article className="dashboard-v2-panel dashboard-v2-sector-panel">
+          <div className="dashboard-v2-panel-heading">
+            <div>
+              <h2>Pending Decisions by Sector</h2>
+              <p>Where approval action is currently needed.</p>
+            </div>
+            <button type="button" onClick={() => goToRequests({ scope: "active", status: "pending" })}>
+              Open queue
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="dashboard-v2-empty">Loading sector workload...</div>
+          ) : sectorRows.length === 0 ? (
+            <div className="dashboard-v2-empty">No pending sector workload right now.</div>
+          ) : (
+            <ResponsiveContainer width="100%" height={310}>
+              <BarChart data={sectorRows} layout="vertical" margin={{ top: 0, right: 26, left: 8, bottom: 0 }}>
+                <CartesianGrid horizontal={false} stroke="#e2e8f0" strokeDasharray="3 3" />
+                <XAxis type="number" allowDecimals={false} hide />
+                <YAxis
+                  type="category"
                   dataKey="sector"
-                  interval={0}
-                  angle={-12}
-                  textAnchor="end"
-                  height={78}
-                  tick={{ fontSize: 12, fill: "#475569" }}
+                  width={150}
+                  tick={{ fontSize: 12, fill: "#36485d" }}
                 />
-
-                <YAxis hide allowDecimals={false} />
-
-                <Tooltip
-                  cursor={{ fill: "rgba(29, 78, 216, 0.08)" }}
-                  formatter={(value) => [value, "Pending Requests"]}
-                />
-
-                <Bar
-                  dataKey="pending_count"
-                  name="Pending Requests"
-                  radius={[6, 6, 0, 0]}
-                  onClick={() => goToSubmittedRequests()}
-                  style={{
-                    cursor: user?.role !== "traveler" ? "pointer" : "default",
-                  }}
-                >
-                  {chartData.map((entry, index) => (
-                    <Cell
-                      key={entry.sector}
-                      fill={chartColors[index % chartColors.length]}
-                    />
+                <Tooltip formatter={(value) => [value, "Pending decisions"]} />
+                <Bar dataKey="pending_count" radius={[0, 6, 6, 0]} onClick={() => goToRequests({ scope: "active", status: "pending" })}>
+                  {sectorRows.map((item, index) => (
+                    <Cell key={item.sector} fill={BAR_COLORS[index % BAR_COLORS.length]} />
                   ))}
-                  <LabelList
-                    dataKey="pending_count"
-                    position="top"
-                    fill="#0f172a"
-                    fontSize={13}
-                    fontWeight={700}
-                  />
+                  <LabelList dataKey="pending_count" position="right" fill="#1e293b" fontWeight={700} />
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
           )}
+        </article>
+
+        <article className="dashboard-v2-panel dashboard-v2-mix-panel">
+          <div className="dashboard-v2-panel-heading">
+            <div>
+              <h2>Traveler Mix</h2>
+              <p>Requests by registered traveler structure.</p>
+            </div>
+          </div>
+
+          <div className="dashboard-v2-mix-list">
+            {dashboardData.travelerTypes.map((item) => {
+              const share = dashboardData.total
+                ? Math.round((item.value / dashboardData.total) * 100)
+                : 0;
+
+              return (
+                <div key={item.label}>
+                  <span>{item.label}</span>
+                  <strong>{loading ? "-" : item.value}</strong>
+                  <i><b style={{ width: `${share}%` }} /></i>
+                  <small>{share}% of all requests</small>
+                </div>
+              );
+            })}
+          </div>
+        </article>
+      </section>
+
+      <section className="dashboard-v2-actions" aria-label="Common actions">
+        <div>
+          <span>Quick actions</span>
+          <h2>Continue your work</h2>
         </div>
 
-        <div className="dashboard-panel">
-          <div className="dashboard-panel-header">
-            <div>
-              <h3>Decision Health</h3>
-              <p>Completion quality and pending pressure across the workflow.</p>
-            </div>
-          </div>
-
-          <div className="dashboard-decision-summary">
-            <div>
-              <span>Completed</span>
-              <strong>{analytics.completed}</strong>
-              <small>{analytics.completedShare}% of total</small>
-            </div>
-            <div>
-              <span>Pending</span>
-              <strong>{analytics.pending}</strong>
-              <small>{analytics.pendingShare}% of total</small>
-            </div>
-          </div>
-
-          <div className="dashboard-meter">
-            <div className="dashboard-meter-row">
-              <span>Approval Rate</span>
-              <strong>{analytics.approvalRate}%</strong>
-            </div>
-            <div className="dashboard-meter-track">
-              <div
-                className="dashboard-meter-fill approved"
-                style={{ width: `${analytics.approvalRate}%` }}
-              />
-            </div>
-          </div>
-
-          <div className="dashboard-meter">
-            <div className="dashboard-meter-row">
-              <span>Pending Share</span>
-              <strong>{analytics.pendingShare}%</strong>
-            </div>
-            <div className="dashboard-meter-track">
-              <div
-                className="dashboard-meter-fill pending"
-                style={{ width: `${analytics.pendingShare}%` }}
-              />
-            </div>
-          </div>
-
-          <div className="dashboard-insight-box">
-            <span>Highest active workload</span>
-            <strong>
-              {analytics.topPendingSector
-                ? analytics.topPendingSector.sector
-                : "No active sector"}
-            </strong>
-            <p>
-              {analytics.topPendingSector
-                ? `${analytics.topPendingSector.pending_count} pending request(s), ${analytics.concentration}% of active sector workload.`
-                : "No pending sector workload is currently assigned."}
-            </p>
-          </div>
-
-          <div className="dashboard-actions">
-            {actionCards.map((item) => (
-              <button type="button" key={item.title} onClick={item.onClick}>
-                <span>{item.title}</span>
-                <small>{item.detail}</small>
-                <strong>{item.action}</strong>
-              </button>
-            ))}
-          </div>
+        <div>
+          {actionItems.map((item) => (
+            <button type="button" key={item.label} onClick={item.onClick}>
+              <span>{item.label}</span>
+              <small>{item.detail}</small>
+              <strong>{item.action}</strong>
+            </button>
+          ))}
         </div>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
 
